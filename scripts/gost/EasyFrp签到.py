@@ -458,13 +458,24 @@ def ensure_token(account, password):
 
 
 # ============================ 签到 ============================
-def get_summary(token):
-    """签到汇总(积分/连续天数等)。返回 dict 或 {}。"""
-    code, obj, _ = api_call(SUMMARY_API, {}, token=token)
-    if code == 0 and isinstance(obj, dict):
-        d = obj.get("data")
-        return d if isinstance(d, dict) else {"raw": d}
-    return {}
+def get_sign_records(token, days=14):
+    """查最近 N 天签到记录。返回 (全部记录 list, 今日记录 dict|None)。
+
+    实测 SUMMARY_API 必须传 start/end(YYYY-MM-DD), 返回:
+      {"code":0,"data":[{"dateOnly":"2026-10-19","score":"3","createdAt":"..."}]}
+    这是判断"今天到底签没签"的唯一可靠依据 —— 不靠 signScore 变化去猜。
+    """
+    today = time.strftime("%Y-%m-%d")
+    start = time.strftime("%Y-%m-%d", time.localtime(time.time() - days * 86400))
+    code, obj, _ = api_call(SUMMARY_API, {"start": start, "end": today}, token=token)
+    if code != 0 or not isinstance(obj, dict):
+        return [], None
+    data = obj.get("data")
+    if not isinstance(data, list):
+        return [], None
+    recs = [r for r in data if isinstance(r, dict)]
+    today_rec = next((r for r in recs if str(r.get("dateOnly")) == today), None)
+    return recs, today_rec
 
 
 def get_userinfo(token):
@@ -485,17 +496,30 @@ def _sign_score(info):
 def do_sign(token, account, password, score_before=None):
     """执行签到(带验证码重试)。返回 (status, detail)。
 
-    status: SUCCESS / ALREADY / MANUAL
+    status: SUCCESS / ALREADY / FAIL
     auto 模式同登录: 先 OCR 试 EF_OCR_TRY 轮, 之后转人工过码(最多 EF_HUMAN_TRY 轮)。
 
-    ⚠️ 已签到时服务端同样返回「验证码错误」(实测), 无法从错误文案判断。
-    因此改为比对签到前后的 signScore: 若所有轮次都没能让 signScore 增长,
-    且轮次已用尽, 则判定为「今日已签到」而非「失败」——避免每日产生失败噪音。
+    判定依据只有服务端签到记录(get_sign_records 查 SUMMARY_API):
+      - 进入前有今日记录 -> ALREADY, 直接收工
+      - 提交后能查到今日记录 -> SUCCESS
+      - 轮次用尽仍无记录 -> FAIL
+
+    ⚠️ 历史教训(2026-10-16~18 连续漏签却每天报「已签到」):
+      旧逻辑用「提交后 signScore 没涨」反推「今日已签」。但验证码识别失败、
+      人工超时同样不会涨分 —— 于是把彻底失败伪装成了成功, 积分三天零增长
+      却无人察觉。**任何「分数没涨」都不得推导为「已签到」**。
+    已签到时服务端文案与「验证码错误」相同, 也不可作为判据。
     """
     max_try = int(os.environ.get("EF_MAX_TRY", "25") or 25)
     mode = captcha_mode()
     ocr_try = int(os.environ.get("EF_OCR_TRY", "2") or 2)
     human_try = int(os.environ.get("EF_HUMAN_TRY", "3") or 3)
+    # 0) 先查服务端签到记录 —— 今天已有记录就直接收工, 不浪费任何验证码
+    _, today_rec = get_sign_records(token)
+    if today_rec:
+        return "ALREADY", (f"今日已签到 (+{today_rec.get('score')} 积分, "
+                           f"{today_rec.get('createdAt')})")
+
     best = None
     human_fail = 0
     unsure_streak = 0
@@ -537,28 +561,29 @@ def do_sign(token, account, password, score_before=None):
             d = obj.get("data") or {}
             score = d.get("score", d.get("Score", "?"))
             log(f"  [sign] 第 {i} 轮签到成功(方式={use_mode}), 获得 {score} 积分")
+            # 服务端记录二次确认 —— 防止接口返回 code=0 但实际未入账
+            _, rec = get_sign_records(token)
+            if rec:
+                log(f"  [sign] 服务端记录已确认: {rec.get('dateOnly')} +{rec.get('score')}")
+            else:
+                log("  [sign] ⚠️ 接口返回成功但签到记录未查到, 下轮会再核对")
             return "SUCCESS", f"签到成功, 获得 {score} 积分"
         msg = obj.get("msg", "") if isinstance(obj, dict) else str(obj)
         log(f"  [sign] 第 {i} 轮(方式={use_mode}): HTTP={status} msg={msg} (验证码={value})")
         if "已签" in str(msg):
             return "ALREADY", "今日已签到"
-        # 关键: 拿到一次真验证码提交后若分数没涨, 基本可判定今天已签过
-        if use_mode == "manual" and score_before is not None:
-            now = _sign_score(get_userinfo(token))
-            if now <= score_before:
-                log(f"  [sign] 人工验证码已提交但 signScore 未变({now}<={score_before}) -> 判定今日已签")
-                return "ALREADY", f"今日已签到 (signScore={now})"
         if use_mode == "manual":
             human_fail += 1
         time.sleep(random.uniform(0.8, 1.8))
 
-    if score_before is not None:
-        now = _sign_score(get_userinfo(token))
-        if now <= score_before:
-            return "ALREADY", f"今日已签到 (signScore={now})"
+    # 全部轮次用尽: 再查一次服务端记录。只有确实存了今日记录才算成功 ——
+    # 「分数没涨」绝不能推成「已签到」(那正是 10/16-10/18 连续漏签还被报成功的根因)。
+    _, rec = get_sign_records(token)
+    if rec:
+        return "SUCCESS", f"签到成功 (+{rec.get('score')} 积分, 服务端记录确认)"
     if human_fail >= human_try and human_fail > 0:
-        return "MANUAL", f"人工过码连续失败 {human_fail} 次"
-    return "MANUAL", f"验证码重试 {max_try} 轮未完成签到 (最后识别={best})"
+        return "FAIL", f"人工过码连续失败 {human_fail} 次, 今日未签到"
+    return "FAIL", f"验证码重试 {max_try} 轮未完成签到 (最后识别={best})"
 
 
 # ============================ 推送 ============================
@@ -589,6 +614,25 @@ def push(title, content, level="ok"):
 
 
 # ============================ 主流程 ============================
+def maybe_random_delay():
+    """7 点档定时触发时随机延迟执行, 规避「每天同一秒签到」的机器特征。
+
+    只在 localtime 小时 == 7 时生效 —— 其余时段视为手动触发, 立即执行,
+    免得人工临时补签还要等一小时。
+    cron 配 `0 7 * * *`, 实际开始时间落在 7:01~7:58 之间。
+    """
+    if os.environ.get("EF_RANDOM_DELAY", "1").strip() == "0":
+        return
+    if time.localtime().tm_hour != 7:
+        return
+    lo = int(os.environ.get("EF_RANDOM_DELAY_MIN", "60") or 60)
+    hi = int(os.environ.get("EF_RANDOM_DELAY_MAX", "3480") or 3480)
+    delay = random.randint(min(lo, hi), max(lo, hi))
+    target = time.strftime("%H:%M:%S", time.localtime(time.time() + delay))
+    log(f"⏱ 随机延迟 {delay}s 后开始 (预计 {target}), 规避固定时间特征")
+    time.sleep(delay)
+
+
 def main():
     load_env_file()
     log("=" * 46)
@@ -601,6 +645,8 @@ def main():
         log("❌ 未配置 EF_ACCOUNT/EF_PASSWORD (或 GOST_ACCOUNT/GOST_PASSWORD)")
         push("❌ EasyFrp 签到失败", "未配置账号或密码", "error")
         return 1
+
+    maybe_random_delay()
 
     _host_ocr = os.environ.get("EF_OCR_URL", "").strip()
     log(f"ℹ️ 验证码模式: {captcha_mode()}"
@@ -625,43 +671,55 @@ def main():
         return 1
     log("✅ 登录成功")
 
-    # 2) 签到前信息 (记录 signScore, 用于事后判断"是否已签到")
+    # 2) 签到前信息
     info = get_userinfo(token)
     score_before = _sign_score(info) if info else None
     if info:
-        log(f"签到前: signScore={score_before} | {json.dumps(info, ensure_ascii=False)[:130]}")
+        _w = (info.get("wallet") or {}).get("score")
+        log(f"签到前: signScore={score_before} 积分余额={_w} | "
+            f"{json.dumps(info, ensure_ascii=False)[:110]}")
 
     # 3) 签到
     status, detail = do_sign(token, account, password, score_before=score_before)
     time.sleep(1.0)
 
     # 4) 签到后信息
-    summary = get_summary(token)
     info2 = get_userinfo(token)
-    if summary:
-        log(f"签到汇总: {json.dumps(summary, ensure_ascii=False)[:220]}")
+    recs, today_rec = get_sign_records(token)
+    if recs:
+        log("近期签到: " + ", ".join(
+            f"{r.get('dateOnly')}(+{r.get('score')})" for r in recs[:8]))
     if info2:
-        log(f"签到后: {json.dumps(info2, ensure_ascii=False)[:160]}")
+        _w = (info2.get("wallet") or {}).get("score")
+        log(f"签到后: signScore={_sign_score(info2)} 积分余额={_w}")
 
     if status == "SUCCESS":
         title, level = "✅ EasyFrp 签到成功", "ok"
     elif status == "ALREADY":
         title, level = "ℹ️ EasyFrp 今日已签到", "info"
     else:
-        title, level = "⚠️ EasyFrp 签到未完成", "error"
+        title, level = "❌ EasyFrp 签到失败", "error"
 
-    # 推送正文: 账号 / 本次结果 / 当前积分余额 / 累计签到积分
-    lines = [f"账号 {account}", detail]
+    # 推送正文: 账号 / 本次结果 / 今日记录 / 积分余额 / 漏签提示
     wallet = (info2 or {}).get("wallet") or {}
     cur_score = wallet.get("score")
+    lines = [f"账号 {account}", detail]
+    if today_rec:
+        lines.append(f"今日已入账 +{today_rec.get('score')} 分 "
+                     f"({today_rec.get('createdAt')})")
     if cur_score is not None:
         lines.append(f"当前积分余额 {cur_score}")
-    sign_total = _sign_score(info2) if info2 else None
-    if sign_total is not None:
-        lines.append(f"累计签到积分 {sign_total}")
+    # 漏签检测: 近 7 天里哪些日期没有记录
+    if recs:
+        signed = {str(r.get("dateOnly")) for r in recs}
+        miss = []
+        for k in range(1, 7):
+            d = time.strftime("%Y-%m-%d", time.localtime(time.time() - k * 86400))
+            if d not in signed:
+                miss.append(d[5:])
+        if miss:
+            lines.append(f"⚠️ 近期漏签 {len(miss)} 天: {', '.join(sorted(miss))}")
     content = "\n".join(lines)
-    if summary:
-        content += f"\n{json.dumps(summary, ensure_ascii=False)[:200]}"
     log("📤 " + title)
     push(title, content, level)
     log("EasyFrp 每日签到结束")
