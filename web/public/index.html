@@ -1,0 +1,1468 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>SEAPRO 控制台</title>
+<style>
+  :root{
+    --bg:#060a0f; --panel:rgba(10,20,28,.72); --line:rgba(0,255,170,.18);
+    --fg:#cfe9e2; --dim:#6b8b8a; --acc:#00ffa8; --acc2:#a06bff; --warn:#ffb020; --err:#ff4d6d;
+    --glow:0 0 8px rgba(0,255,168,.55), 0 0 22px rgba(0,255,168,.22);
+    --glow2:0 0 8px rgba(160,107,255,.55), 0 0 22px rgba(160,107,255,.2);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:
+      radial-gradient(1200px 600px at 10% -10%, rgba(0,255,168,.10), transparent 60%),
+      radial-gradient(900px 500px at 100% 110%, rgba(160,107,255,.10), transparent 60%),
+      var(--bg);
+    color:var(--fg);font:14px/1.6 "Segoe UI","PingFang SC",system-ui,sans-serif;min-height:100vh}
+  a{color:var(--acc)}
+  .wrap{display:flex;min-height:100vh}
+  /* 侧栏 */
+  aside{width:210px;flex:0 0 210px;padding:22px 14px;border-right:1px solid var(--line);
+    background:linear-gradient(180deg,rgba(0,255,168,.05),transparent 40%)}
+  .brand{font-size:19px;letter-spacing:3px;font-weight:700;color:var(--acc);text-shadow:var(--glow);margin-bottom:4px}
+  .brand small{display:block;font-size:10px;letter-spacing:2px;color:var(--dim);font-weight:400;margin-top:2px}
+  nav{margin-top:26px;display:flex;flex-direction:column;gap:6px}
+  nav button{all:unset;cursor:pointer;padding:10px 12px;border-radius:8px;color:var(--dim);
+    border:1px solid transparent;letter-spacing:1px;transition:.18s}
+  nav button:hover{color:var(--fg);background:rgba(0,255,168,.06)}
+  nav button.on{color:var(--acc);border-color:var(--line);background:rgba(0,255,168,.08);
+    box-shadow:inset 0 0 12px rgba(0,255,168,.12), var(--glow)}
+  /* 主区 */
+  main{flex:1;padding:22px 26px;min-width:0}
+  header{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+  header h1{margin:0;font-size:16px;letter-spacing:2px;color:var(--fg);font-weight:600}
+  .spacer{flex:1}
+  .tok{display:flex;gap:6px;align-items:center}
+  .tok input{width:190px}
+  input,select,textarea{background:rgba(0,0,0,.35);border:1px solid var(--line);color:var(--fg);
+    border-radius:7px;padding:7px 9px;font:inherit;outline:none;transition:.15s}
+  input:focus,select:focus,textarea:focus{border-color:var(--acc);box-shadow:0 0 0 2px rgba(0,255,168,.12)}
+  button.btn{background:rgba(0,255,168,.10);border:1px solid var(--line);color:var(--acc);
+    padding:7px 13px;border-radius:8px;cursor:pointer;letter-spacing:1px;transition:.15s}
+  button.btn:hover{background:rgba(0,255,168,.18);box-shadow:var(--glow)}
+  button.btn.ghost{background:transparent;color:var(--dim)}
+  button.btn.ghost:hover{color:var(--fg)}
+  button.btn.danger{background:rgba(255,77,109,.12);border-color:rgba(255,77,109,.35);color:var(--err)}
+  button.btn.purple{background:rgba(160,107,255,.12);border-color:rgba(160,107,255,.35);color:var(--acc2)}
+  button.btn:disabled{opacity:.4;cursor:not-allowed}
+  /* 卡片 */
+  .grid{display:grid;gap:14px}
+  .grid.c4{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:15px 16px;
+    backdrop-filter:blur(6px);box-shadow:inset 0 1px 0 rgba(255,255,255,.03)}
+  .card .k{color:var(--dim);font-size:12px;letter-spacing:1px}
+  .card .v{font-size:24px;color:var(--acc);text-shadow:var(--glow);font-weight:700;margin-top:4px}
+  .card .s{font-size:12px;color:var(--dim);margin-top:2px}
+  table{width:100%;border-collapse:collapse}
+  th,td{text-align:left;padding:10px 8px;border-bottom:1px solid rgba(0,255,168,.08);font-size:13px}
+  th{color:var(--dim);font-weight:500;letter-spacing:1px;font-size:12px}
+  tr:hover td{background:rgba(0,255,168,.03)}
+  .tag{display:inline-block;padding:1px 8px;border-radius:20px;font-size:11px;letter-spacing:.5px}
+  .tag.ok{color:var(--acc);border:1px solid var(--line);background:rgba(0,255,168,.08)}
+  .tag.off{color:var(--dim);border:1px solid rgba(255,255,255,.1)}
+  .tag.err{color:var(--err);border:1px solid rgba(255,77,109,.35);background:rgba(255,77,109,.08)}
+  .hint{color:var(--dim);font-size:12px;margin:8px 0 14px}
+  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .field{display:flex;flex-direction:column;gap:4px;margin-bottom:10px}
+  .field label{font-size:12px;color:var(--dim);letter-spacing:.5px}
+  pre{background:rgba(0,0,0,.5);border:1px solid var(--line);border-radius:10px;padding:12px;
+    overflow:auto;max-height:420px;font-size:12px;color:#9fe8d4}
+  .modal{position:fixed;inset:0;background:rgba(0,0,0,.7);display:none;align-items:center;justify-content:center;z-index:50}
+  .modal.on{display:flex}
+  .modal .box{width:min(560px,92vw);max-height:86vh;overflow:auto;background:#071018;
+    border:1px solid var(--line);border-radius:14px;padding:20px;box-shadow:0 0 40px rgba(0,255,168,.15)}
+  .toast{position:fixed;right:18px;bottom:18px;display:flex;flex-direction:column;gap:8px;z-index:99}
+  .toast div{background:rgba(10,25,30,.95);border:1px solid var(--line);border-left:3px solid var(--acc);
+    padding:9px 14px;border-radius:8px;font-size:13px;box-shadow:0 4px 20px rgba(0,0,0,.5)}
+  .toast div.err{border-left-color:var(--err)}
+  .sec-title{font-size:13px;color:var(--dim);letter-spacing:2px;margin:22px 0 10px}
+  .pulse{width:8px;height:8px;border-radius:50%;background:var(--acc);display:inline-block;
+    box-shadow:var(--glow);animation:p 1.6s infinite}
+  @keyframes p{0%,100%{opacity:1}50%{opacity:.25}}
+
+  /* ---------- 登录卡（移植自 sea2） ---------- */
+  .login-card{border:1px solid var(--line);border-radius:16px;background:var(--bg2);padding:16px;display:flex;flex-direction:column;gap:12px}
+  .login-card:hover{border-color:rgba(91,140,255,.5)}
+  .lc-head{display:flex;align-items:center;gap:8px}
+  .lc-role{font-size:12px;font-weight:700;padding:3px 10px;border-radius:8px}
+  .lc-role.main{background:rgba(91,140,255,.15);color:var(--acc)}
+  .lc-role.sea3{background:rgba(185,140,255,.16);color:#c39cff;border:1px solid rgba(185,140,255,.35)}
+  .lc-sub{font-size:11.5px;color:var(--dim)}
+  .lc-body{display:flex;flex-direction:column;align-items:center;gap:10px;min-height:170px;justify-content:center}
+  .lc-body .qr{width:150px;height:150px}
+  .qr{border-radius:14px;background:#fff;padding:8px;display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden}
+  .qr img{width:100%;height:100%;object-fit:contain;display:block}
+  .qr .scan{position:absolute;left:0;right:0;top:8px;height:3px;background:linear-gradient(90deg,transparent,var(--acc),transparent);animation:scan 2.4s ease-in-out infinite}
+  @keyframes scan{0%{top:10px}50%{top:148px}100%{top:10px}}
+  .qrwrap{transition:.3s}
+  .acc-pill{display:flex;align-items:center;gap:14px;padding:14px 16px;border:1px solid var(--line);border-radius:16px;background:var(--card);width:100%}
+  .acc-avatar{width:64px;height:64px;border-radius:50%;border:2px solid rgba(91,140,255,.45);box-shadow:0 0 0 4px rgba(91,140,255,.10);object-fit:cover;flex:0 0 auto}
+  .acc-nick{font-weight:700;font-size:15px}
+  .acc-qq{font-size:12px;color:var(--dim);margin-top:3px}
+  .acc-nick-red{color:var(--err);font-weight:700;font-size:13px;margin-top:2px}
+  .slot-avatar{width:34px;height:34px;border-radius:50%;object-fit:cover;border:1px solid rgba(91,140,255,.4);flex:0 0 auto;cursor:pointer}
+  .slot-avatar.off{filter:grayscale(100%);opacity:.5}
+  .acc-status{margin-left:auto;font-size:11px;font-weight:700;padding:4px 10px;border-radius:10px;display:inline-flex;align-items:center;gap:5px}
+  .acc-status.on{background:rgba(54,210,160,.15);color:var(--acc)}
+  .acc-status.wait{background:rgba(255,180,84,.15);color:#ffb454}
+  .duty{font-size:11px;font-weight:800;padding:4px 12px;border-radius:999px;display:inline-flex;align-items:center;gap:5px;background:linear-gradient(135deg,rgba(91,140,255,.22),rgba(54,210,160,.18));color:#fff;border:1px solid rgba(91,140,255,.55);box-shadow:0 0 12px rgba(91,140,255,.35)}
+  .duty .pulse{width:7px;height:7px;border-radius:50%;background:#6effb0;box-shadow:0 0 8px #6effb0;animation:pulse 1.6s infinite}
+  @keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.4;transform:scale(.7)}}
+  .login-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+
+
+  /* ---------- 移动端竖屏适配 ---------- */
+  @media (max-width: 768px){
+    .wrap{flex-direction:column}
+    aside{width:100%;flex:none;border-right:none;border-bottom:1px solid var(--line);padding:14px 12px}
+    .brand{font-size:17px;letter-spacing:2px}
+    nav{flex-direction:row;overflow-x:auto;-webkit-overflow-scrolling:touch;margin-top:12px;gap:4px;padding-bottom:4px}
+    nav button{padding:8px 12px;white-space:nowrap;font-size:13px}
+    main{padding:14px 12px}
+    header{flex-wrap:wrap;gap:8px}
+    header h1{font-size:15px}
+    .tok input{width:130px}
+    .grid.c4{grid-template-columns:repeat(2,1fr);gap:10px}
+    .card{padding:12px}
+    .card .v{font-size:20px}
+    .sec-title{margin:16px 0 8px;font-size:12px}
+    .card table{display:block;overflow-x:auto;white-space:nowrap;-webkit-overflow-scrolling:touch}
+    .vnc-frame{height:420px !important}
+    .login-card{flex-direction:column !important;align-items:flex-start !important;gap:10px !important}
+    .modal .box{padding:16px}
+    pre{font-size:11px;max-height:300px}
+    .toast{right:10px;left:10px;bottom:10px}
+    .toast div{font-size:12px}
+  }
+  @media (max-width: 420px){
+    .grid.c4{grid-template-columns:1fr}
+    .tok input{width:100px}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <aside>
+    <div class="brand">SEAPRO<small>BOT CONTROL PLANE</small></div>
+    <nav id="nav">
+      <button data-tab="device" class="on">设备控制台</button>
+      <button data-tab="slots">岗位调度</button>
+      <button data-tab="adapters">适配器管理</button>
+      <button data-tab="plugins">插件管理</button>
+      <button data-tab="market">插件市场</button>
+      <button data-tab="system">系统管理</button>
+      <button data-tab="dash">总览</button>
+    </nav>
+  </aside>
+  <main>
+    <header>
+      <h1 id="h1">设备控制台</h1>
+      <div class="spacer"></div>
+      <div class="tok">
+        <input id="tok" type="password" placeholder="admin token" />
+        <button class="btn ghost" onclick="saveTok()">保存</button>
+      </div>
+    </header>
+    <div id="view"></div>
+  </main>
+</div>
+<div class="modal" id="modal"><div class="box" id="modalBox"></div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (s)=>document.querySelector(s);
+const esc = (s)=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// seapro 测试容器的 noVNC（socat 转发到 LAN 可达端口）
+const VNC = { port: 26084, pass: 'seapro2026' };
+let TOK = localStorage.getItem('seapro_tok') || '';
+$('#tok').value = TOK;
+function saveTok(){ TOK = $('#tok').value.trim(); localStorage.setItem('seapro_tok', TOK); showToast('token 已保存'); refresh(); }
+function showToast(msg, isErr){ const d=document.createElement('div'); if(isErr) d.className='err'; d.textContent=msg; $('#toast').appendChild(d); setTimeout(()=>d.remove(), 3200); }
+
+async function api(path, opts){
+  opts = opts || {};
+  const headers = Object.assign({}, opts.headers||{});
+  if (TOK) headers['x-admin-token'] = TOK;
+  if (opts.body) headers['Content-Type']='application/json';
+  // [SLOW-OP-TIMEOUT 2026-12-06] 慢操作(换指纹/重启容器60-90s)可传 timeoutMs 覆盖默认12s。
+  // 旧版所有请求固定12s → 换指纹12s就报"超时失败"，但容器其实在正常重建→用户只能猜，这是提示错乱根因。
+  const _to = Number(opts.timeoutMs) || 12000;
+  const ctrl = new AbortController();
+  const timer = setTimeout(()=>ctrl.abort(), _to);
+  let r;
+  try{
+    r = await fetch('/api'+path, Object.assign({}, opts, {headers, signal: ctrl.signal}));
+  }catch(e){
+    clearTimeout(timer);
+    throw new Error(e.name==='AbortError' ? ('请求超时（'+Math.round(_to/1000)+'s）') : (e.message||'网络错误'));
+  }
+  clearTimeout(timer);
+  let j = null; try{ j = await r.json(); }catch(e){ j = {ok:false, error:'响应非 JSON'} }
+  if (!r.ok || j.ok === false) throw new Error(j.error || ('HTTP '+r.status));
+  return j;
+}
+
+let TAB = 'device';
+document.querySelectorAll('#nav button').forEach(b=>{
+  b.onclick = ()=>{ TAB=b.dataset.tab; document.querySelectorAll('#nav button').forEach(x=>x.classList.toggle('on',x===b)); $('#h1').textContent=b.textContent; refresh(); };
+});
+
+/* ---------- 实时日志流 ---------- */
+let _logTimer = null;
+let _logPaused = false;
+let _logLines = 100;
+let _logLevel = '';
+function logColor(line){
+  if(/\[FATAL\]/.test(line)) return 'color:#ff4d6d;font-weight:600';
+  if(/\[ERROR\]/.test(line)) return 'color:#ff6b6b';
+  if(/\[WARN\]/.test(line))  return 'color:#ffd166';
+  if(/\[DEBUG\]/.test(line)) return 'color:#7a8a99';
+  return 'color:#8fe3c0';
+}
+async function pollLogs(){
+  if (_logPaused) return;
+  try{
+    const d = await api('/system/logs/tail?n='+_logLines+(_logLevel?('&level='+encodeURIComponent(_logLevel)):''));
+    const box = document.getElementById('logView');
+    if(!box) return;
+    const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+    box.innerHTML = (d.lines||[]).map(l=>'<div style="'+logColor(l)+'">'+esc(l)+'</div>').join('');
+    if(atBottom) box.scrollTop = box.scrollHeight;
+    const st = document.getElementById('logStatus');
+    if(st){ st.textContent = '实时 · '+new Date().toLocaleTimeString()+' · '+(d.count||0)+'条'; st.style.color='var(--acc)'; }
+  }catch(e){
+    const st=document.getElementById('logStatus');
+    if(st){ st.textContent='日志断开: '+e.message; st.style.color='var(--err)'; }
+  }
+}
+function startLogStream(){
+  stopLogStream();
+  pollLogs();
+  _logTimer = setInterval(pollLogs, 2000);
+  loadLogConfig();
+}
+function stopLogStream(){ if(_logTimer){ clearInterval(_logTimer); _logTimer=null; } }
+function toggleLogPause(){
+  _logPaused = !_logPaused;
+  const b=document.getElementById('logPauseBtn');
+  if(b) b.textContent = _logPaused ? '▶ 继续' : '⏸ 暂停';
+}
+function clearLogView(){ const box=document.getElementById('logView'); if(box) box.innerHTML=''; }
+function onLogCfgChange(){
+  const l=document.getElementById('logLines'); const v=document.getElementById('logLevel');
+  if(l) _logLines=Number(l.value)||100;
+  if(v) _logLevel=v.value||'';
+  pollLogs();
+}
+async function loadLogConfig(){
+  try{
+    const d=await api('/system/logs/config');
+    const c=d.config||{};
+    const lv=document.getElementById('cfgLevel'); const dy=document.getElementById('cfgDays'); const sz=document.getElementById('cfgSize');
+    if(lv) lv.value=c.level||'info';
+    if(dy) dy.value=c.retentionDays||7;
+    if(sz) sz.value=c.maxSizeMB||50;
+  }catch(e){}
+}
+async function saveLogConfig(){
+  const lv=document.getElementById('cfgLevel'); const dy=document.getElementById('cfgDays'); const sz=document.getElementById('cfgSize');
+  const st=document.getElementById('cfgStatus');
+  try{
+    await api('/system/logs/config',{method:'POST',body:JSON.stringify({
+      level: lv?lv.value:'info',
+      retentionDays: dy?Number(dy.value):7,
+      maxSizeMB: sz?Number(sz.value):50,
+    })});
+    if(st){ st.textContent='已保存'; st.style.color='var(--acc)'; setTimeout(()=>{if(st)st.textContent='';},2500); }
+  }catch(e){ if(st){ st.textContent='保存失败:'+e.message; st.style.color='var(--err)'; } }
+}
+
+/* ---------- QQ内核实时账号映射 (2026-12-10 修正) ----------
+ * 账号真相源 = 容器内核 get_login_list（经后端 /device/accounts 暴露），
+ * 绝不读 accounts.json 的预置 uin / get_login_info 的假值（曾显示假的 2223932380）。
+ * 账号 -> 容器 key：按 endpoint 端口判定（23000=sea3，其余=seapro）。
+ */
+window._kernelByContainer = window._kernelByContainer || {};
+window._nickByUin = window._nickByUin || {};
+async function ensureNickMap(){
+  try{
+    const d = await api('/device/accounts');
+    const accts = (d && d.accounts) || {};
+    window._kernelByContainer = accts;
+    const out = {};
+    Object.keys(accts).forEach(k=>{
+      const x = accts[k] || {};
+      if (x.user_id) out[String(x.user_id)] = x.nickname || '';
+    });
+    window._nickByUin = out;
+  }catch(e){}
+}
+function containerKeyOfAccount(a){
+  const ep = String((a && a.endpoint) || '');
+  if (ep.indexOf('23000') >= 0) return 'sea3';
+  return 'seapro';
+}
+// 返回该账号所在容器的内核实时账号 {user_id, nickname, faceUrl, online, loggedIn}
+function kernelAccOf(a){
+  const k = containerKeyOfAccount(a);
+  const c = (window._kernelByContainer || {})[k] || {};
+  if (c.loggedIn && c.user_id) return c;
+  return null;
+}
+function nickOf(uin, fallback){
+  const n = window._nickByUin && window._nickByUin[String(uin)];
+  return n || fallback || '';
+}
+function slotAvatarHtml(ai, online){
+  const uin = String((ai && ai.uin) || '');
+  if (!uin) return '';
+  const src = '/api/avatar?qq='+encodeURIComponent(uin)+'&token='+encodeURIComponent(TOK);
+  return '<img class="slot-avatar'+(online?'':' off')+'" src="'+src+'" alt="avatar" onerror="this.style.opacity=0" />';
+}
+async function refresh(){
+  await ensureNickMap();
+  // 离开设备页 → 停掉截图/登录卡定时器（否则后台持续截图拖慢整体）
+  if (TAB !== 'device') { stopScreenAuto(); if (_lcTimer) { clearInterval(_lcTimer); _lcTimer = null; } }
+  if (TAB !== 'device') { stopLogStream(); }
+  try{
+    if (TAB==='dash') await renderDash();
+    else if (TAB==='device') await renderDevice();
+    else if (TAB==='slots') await renderSlots();
+    else if (TAB==='adapters') await renderAdapters();
+    else if (TAB==='plugins') await renderPlugins();
+    else if (TAB==='market') await renderMarket();
+    else if (TAB==='system') await renderSystem();
+  }catch(e){ $('#view').innerHTML = '<div class="card" style="border-color:rgba(255,77,109,.4)">加载失败：'+esc(e.message)+'<div class="hint">请先在右上角填入 admin token</div></div>'; }
+}
+
+/* ---------- 总览 ---------- */
+async function renderDash(){
+  const d = await api('/status');
+  const b = d.bot || {};
+  const on = b.state === 'running';
+  $('#view').innerHTML = `
+    <div class="grid c4">
+      <div class="card"><div class="k">BOT 状态</div><div class="v" style="color:${on?'var(--acc)':'var(--err)'}">${on?'运行中':'未运行'}</div>
+        <div class="s">${b.pid?('pid '+b.pid):'—'} ${b.uptimeMs?('· 已运行 '+(b.uptimeMs/60000).toFixed(1)+' 分钟'):''}</div></div>
+      <div class="card"><div class="k">已安装插件</div><div class="v">${d.counts.plugins}</div><div class="s">启用 ${d.counts.enabledPlugins} 个</div></div>
+      <div class="card"><div class="k">适配器</div><div class="v">${d.counts.adapters}</div><div class="s">${d.adapters.filter(a=>a.enabled).length} 个已启用</div></div>
+      <div class="card"><div class="k">插件市场</div><div class="v">${d.counts.market}</div><div class="s">可一键安装</div></div>
+    </div>
+    <div class="sec-title">运行环境</div>
+    <div class="grid c4">
+      <div class="card"><div class="k">内存占用</div><div class="v" style="font-size:18px">${esc(d.mem||'—')}</div></div>
+      <div class="card"><div class="k">磁盘占用</div><div class="v" style="font-size:18px">${esc(d.disk||'—')}</div></div>
+      <div class="card"><div class="k">根目录</div><div class="v" style="font-size:13px;word-break:break-all;color:var(--dim)">${esc(d.root)}</div></div>
+      <div class="card"><div class="k">适配器启用态</div><div class="v" style="font-size:13px">${d.adapters.map(a=>`<span class="tag ${a.enabled?'ok':'off'}">${esc(a.name)}</span>`).join(' ')}</div></div>
+    </div>
+    <div class="hint">刷新于 ${new Date().toLocaleTimeString()} · <a href="javascript:refresh()">重新加载</a></div>`;
+}
+
+/* ---------- 设备控制台：适配器接入账号卡片 ---------- */
+function accountCardHtml(a, duty){
+  const ka = kernelAccOf(a);
+  const realUid = ka && ka.user_id ? String(ka.user_id) : String(a.uin || String(a.account||'').split(':')[1] || '?');
+  const uid = esc(realUid);
+  const acc = esc(a.account||'');
+  const nick = esc(a.label || ('QQ '+uid));
+  const status = a.online
+    ? '<span class="tag ok"><span class="dot ok"></span>已登录</span>'
+    : '<span class="tag off"><span class="dot off"></span>'+(a.registered?'待扫码':'待连接')+'</span>';
+  // 关键：离线账号绝不显示"正在上岗"（2026-11-29 实测：账号掉线仍挂在岗误导）
+  const dutyHtml = (duty && a.online) ? '<span class="duty" style="margin-left:6px"><span class="pulse"></span>正在上岗</span>' : '';
+  // 未登录 → 显示该账号客户端的登录二维码；已登录 → 显示账号信息（头像/昵称/QQ）
+  const body = a.online
+    ? '<div class="acc-pill">' +
+        '<img class="acc-avatar" src="/api/avatar?qq='+encodeURIComponent(uid)+'&token='+encodeURIComponent(TOK)+'" alt="avatar" onerror="letterAvatar(this,\''+uid+'\')" />' +
+        '<div><div class="acc-nick">'+nick+'</div><div class="acc-qq">QQ：'+uid+'</div><div class="acc-nick-red">昵称：'+esc((ka && ka.nickname) || nickOf(uid, a.label))+'</div></div>' +
+      '</div>'
+    : '<div style="text-align:center;padding:6px;position:relative" class="acctQrWrap">' +
+        '<img class="acctQr" data-account="'+acc+'" src="/api/accounts/qr.png?token='+encodeURIComponent(TOK)+'&account='+encodeURIComponent(a.account||'')+'" ' +
+          'alt="登录二维码" style="width:150px;height:150px;border-radius:8px;background:#fff" ' +
+          'onerror="acctQrOnError(this)" onload="acctQrOnLoad(this)"/>' +
+        '<div class="acctQrStale" data-account="'+acc+'" style="display:none;position:absolute;inset:6px;width:150px;height:150px;border-radius:8px;background:rgba(15,15,22,.92);color:#ffb84d;align-items:center;justify-content:center;flex-direction:column;font-size:12px;line-height:1.6;cursor:pointer" onclick="refreshAccountQr(\''+esc(a.account)+'\')">' +
+          '<div style="font-size:20px">⏰</div><div>二维码可能已过期</div><div style="color:#9aa">点此换新码</div>' +
+        '</div>' +
+        '<div class="hint acctQrHint" style="margin-top:4px">手机 QQ 扫码登录 · QQ '+uid+'</div>' +
+      '</div>';
+  const epsrc = a.hasCustomEndpoint ? '<span class="tag" style="font-size:10px">自定义反代</span>' : (a.endpointSource==='preset'?'<span class="tag" style="font-size:10px">预制线路</span>':'');
+  const qrRefresh = a.online ? '' : '<button class="btn ghost sm" style="margin-left:6px" onclick="refreshAccountQr(\''+esc(a.account)+'\')">换一张</button>';
+  // [CARD-OPS] 容器运维按钮：按 uin 精确映射容器（382740461=seapro测试 / 3878916785=sea3生产）
+  const ctn = String(a.endpoint||'').indexOf('23000') >= 0 ? 'sea3' : 'seapro'; // [FIX 2026-12-10] 按endpoint映射,账号归位后硬编码uin映射已全部反位
+  const opsBtns = '<button class="btn ghost sm" style="margin-left:6px" onclick="containerOp(\''+ctn+'\',\'restart\',this)" title="重启该账号所在容器">重启容器</button>' +
+    '<button class="btn ghost sm" style="margin-left:6px" onclick="containerOp(\''+ctn+'\',\'refingerprint\',this)" title="设备指纹被风控标记/拿新码登不上时换指纹，之后需重新扫码">换指纹</button>';
+  return '<div class="login-card" style="'+(!a.enabled?'opacity:.55;':'')+'">' +
+    '<div class="lc-head"><span class="lc-role '+(a.platform==='qq'?'main':'sea3')+'">'+esc(a.adapter||'?')+'</span>' +
+      '<span class="lc-sub">'+esc(a.platform||'')+' · QQ '+uid+'</span> '+epsrc+'</div>' +
+    '<div class="lc-body">'+body +
+    '<div class="row" style="margin-top:10px;justify-content:space-between;flex-wrap:wrap;gap:4px">'+status+dutyHtml+qrRefresh+opsBtns+'</div></div>' +
+  '</div>';
+}
+// [QR-FRESH 2026-12-06] 二维码时效管理：QQ 登录码约3分钟有效，超过 QR_FRESH_MS 自动盖"可能已过期"遮罩，
+// 绝不让用户去扫一张作废码（用户原话：扫过期码浪费时间）。换新成功后重新计时。
+var QR_FRESH_MS = 100000;                 // 100s 保险阈值（留足扫码时间，早于QQ实际过期）
+var _qrFreshTimers = {};                  // account -> timer
+function acctQrMarkStale(account){
+  var stale = document.querySelector('.acctQrStale[data-account="'+CSS.escape(account)+'"]');
+  if (stale) stale.style.display = 'flex';
+  var im = document.querySelector('.acctQr[data-account="'+CSS.escape(account)+'"]');
+  if (im) im.style.filter = 'grayscale(1) blur(2px)';
+}
+function acctQrArmFresh(account){
+  if (_qrFreshTimers[account]) { clearTimeout(_qrFreshTimers[account]); _qrFreshTimers[account]=null; }
+  var stale = document.querySelector('.acctQrStale[data-account="'+CSS.escape(account)+'"]');
+  if (stale) stale.style.display = 'none';
+  var im = document.querySelector('.acctQr[data-account="'+CSS.escape(account)+'"]');
+  if (im) im.style.filter = '';
+  _qrFreshTimers[account] = setTimeout(function(){ acctQrMarkStale(account); }, QR_FRESH_MS);
+}
+function acctQrOnLoad(im){
+  im.style.opacity = 1;
+  var acc = im.getAttribute('data-account');
+  if (acc) acctQrArmFresh(acc);           // 图片加载 = 一张新码到位，开始计时
+}
+function acctQrOnError(im){
+  // 410=已登录无需码 → 隐藏整块二维码，显示明确文字；其它=取码失败
+  im.style.opacity = 0;
+  var wrap = im.parentElement;
+  var hint = wrap && wrap.querySelector('.acctQrHint');
+  var stale = wrap && wrap.querySelector('.acctQrStale');
+  if (stale) stale.style.display = 'none';
+  im.removeAttribute('src');
+  var acc = im.getAttribute('data-account');
+  if (acc && _qrFreshTimers[acc]) { clearTimeout(_qrFreshTimers[acc]); _qrFreshTimers[acc]=null; }
+  if (hint) hint.textContent = '已登录或暂不可用 · 无需扫码';
+}
+
+// 刷新单个账号二维码（换一张）：强制换新，成功后重新计时；没换到新码(unchanged)不展示可疑旧码。
+async function refreshAccountQr(account){
+  const im = document.querySelector('.acctQr[data-account="'+CSS.escape(account)+'"]');
+  if (!im) return;
+  const hintEl = im.parentElement && im.parentElement.querySelector('.acctQrHint');
+  const staleEl = im.parentElement && im.parentElement.querySelector('.acctQrStale');
+  if (staleEl) staleEl.style.display = 'none';
+  im.style.opacity = .15; im.style.filter = 'blur(2px)';
+  if (hintEl) hintEl.textContent = '正在生成新码…';
+  if (_qrFreshTimers[account]) { clearTimeout(_qrFreshTimers[account]); _qrFreshTimers[account]=null; }
+  try{
+    const resp = await fetch('/api/accounts/qr.png?token=' + encodeURIComponent(TOK)
+      + '&account=' + encodeURIComponent(account) + '&refresh=1&t=' + Date.now(), { cache:'no-store' });
+    if (resp.status === 410){
+      // 已登录：隐藏二维码块，明确提示
+      im.removeAttribute('src'); im.style.opacity = 0;
+      if (hintEl) hintEl.textContent = '该账号已登录，无需扫码';
+      showToast('该账号已登录，无需二维码');
+      return;
+    }
+    if (!resp.ok){
+      let msg = '客户端暂不可用';
+      try{ const j = await resp.json(); msg = j.error || msg; }catch(e){}
+      im.removeAttribute('src'); im.style.opacity = 0;
+      if (hintEl) hintEl.textContent = '取码失败 · ' + msg;
+      showToast('取码失败：' + msg, true);
+      return;
+    }
+    const unchanged = resp.headers.get('X-Qr-Unchanged') === '1';
+    // unchanged=后端没能生成新码(可能降级)：不展示这张可疑旧码，提示用户重试，避免扫过期码
+    if (unchanged){
+      im.removeAttribute('src'); im.style.opacity = 0;
+      if (hintEl) hintEl.textContent = '未能生成新码，请再点一次「换一张」';
+      showToast('未取到新码，请再点一次换一张', true);
+      return;
+    }
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const oldSrc = im.src;
+    im.onload = function(){
+      if (oldSrc && oldSrc.indexOf('blob:')===0) URL.revokeObjectURL(oldSrc);
+      this.style.filter = ''; this.style.opacity = 1;
+      acctQrArmFresh(account);            // 换新成功 → 重置时效倒计时
+    };
+    im.src = url;
+    if (hintEl) hintEl.textContent = '新码已生成 · 请尽快扫码';
+    showToast('已换新码，请尽快扫码');
+  }catch(e){
+    im.removeAttribute('src'); im.style.opacity = 0; im.style.filter='';
+    if (hintEl) hintEl.textContent = '取码失败：' + e.message;
+    showToast('取码失败', true);
+  }
+}
+
+/* 离线账号扫码重登弹窗（复用 /device/qr.png 原生取码 + 组合刷新） */
+function openQrModal(adapter, uin){
+  // 适配器 → 容器映射（2026-11-29 修正：原代码两分支都返回 seapro，导致 sea3 取到 seapro 的旧码）
+  // sea3* 走生产容器；ros-qq/ncqq 等测试通道走 seapro 容器。
+  const ctn = /^sea3/i.test(String(adapter)) ? 'sea3' : 'seapro';
+  openModal(`<h3 style="margin:0 0 6px;color:var(--acc)">扫码重登 · ${esc(adapter)}</h3>
+    <div class="hint">请用手机 QQ 扫描下方二维码登录 <b>${esc(uin)}</b> 所在容器。登录后账号会自动上线，岗位恢复在岗。</div>
+    <div style="text-align:center;padding:12px;background:#fff;border-radius:10px;display:inline-block;margin:8px auto">
+      <img id="reLoginQr" src="" alt="登录二维码" style="width:220px;height:220px;display:block" onerror="this.style.opacity=.2" onload="this.style.opacity=1"/>
+    </div>
+    <div class="row" style="justify-content:center;margin-top:8px">
+      <button class="btn ghost sm" onclick="refreshReLoginQr('${esc(ctn)}',false)">加载二维码</button>
+      <button class="btn purple sm" onclick="refreshReLoginQr('${esc(ctn)}',true)">换一张</button>
+    </div>
+    <div class="hint" id="reLoginHint" style="text-align:center;margin-top:8px">若提示"已登录无需二维码"说明容器已恢复；若在岗未恢复点下方按钮。</div>
+    <div class="row" style="justify-content:center;margin-top:6px"><button class="btn ghost sm" onclick="checkReLogin()">检查是否已上线</button></div>`);
+  refreshReLoginQr(ctn, false);
+}
+var _reLoginFreshTimer = null;
+function refreshReLoginQr(ctn, force){
+  const im = document.getElementById('reLoginQr'); if(!im) return;
+  const hint = document.getElementById('reLoginHint');
+  if (_reLoginFreshTimer) { clearTimeout(_reLoginFreshTimer); _reLoginFreshTimer=null; }
+  if (hint) hint.textContent = force ? '正在生成新码（约 5 秒）…' : '加载中…';
+  im.style.filter = ''; im.style.opacity = .3;
+  im.onerror = function(){
+    im.style.opacity = 0;
+    if(hint) hint.textContent='该容器已登录（无需扫码）或取码失败';
+  };
+  im.onload = function(){
+    im.style.opacity = 1;
+    if(hint) hint.textContent = force ? '新码已生成 · 请尽快扫码' : '请用手机 QQ 扫码（请尽快）';
+    // [QR-FRESH] 100s 后若用户还没扫，置灰提示可能过期，避免扫作废码
+    _reLoginFreshTimer = setTimeout(function(){
+      im.style.filter = 'grayscale(1) blur(2px)';
+      if(hint) hint.textContent = '二维码可能已过期，请点「换一张」获取新码';
+    }, QR_FRESH_MS);
+  };
+  im.src = '/api/device/qr.png?token=' + encodeURIComponent(TOK) + '&container=' + ctn
+    + (force ? '&refresh=1' : '') + '&t=' + Date.now();
+}
+async function checkReLogin(){
+  try{
+    const d = await api('/accounts');
+    // 立即重绘账号墙，避免"已扫码上线但仍显示离线"要等 5s 轮询
+    const grid = document.getElementById('accGrid');
+    if (grid && d.accounts) grid.innerHTML = d.accounts.length
+      ? d.accounts.map(a=>accountCardHtml(a, a.account===d.activeAccount)).join('')
+      : '<div class="card">还没有接入账号，点上方按钮到适配器配置里添加。</div>';
+    const on = (d.accounts||[]).filter(a=>a.online);
+    showToast(on.length ? ('已上线：'+on.map(a=>a.account).join(', ')) : '还没有账号上线，请先扫码');
+  }catch(e){ showToast(e.message,true); }
+}
+
+/* ---------- 登录卡（移植自 sea2 的统一渲染） ---------- */
+function loginCardHtml(li, label, sub, qrSrc, qrId, duty){
+  const opsBtns = '<div class="row" style="margin-top:6px;gap:6px">' +
+    '<button class="btn ghost sm" onclick="containerOp(\'' + esc(label) + '\',\'restart\',this)" title="重启该账号所在客户端容器">重启容器</button>' +
+    '<button class="btn ghost sm" onclick="containerOp(\'' + esc(label) + '\',\'refingerprint\',this)" title="设备指纹被风控标记/拿新码登不上时换指纹，之后需重新扫码">换指纹</button>' +
+  '</div>';
+  if (li && li.loggedIn && li.user_id){
+    const uid = esc(String(li.user_id));
+    const nick = esc(li.nickname || ('QQ ' + uid));
+    const dutyHtml = duty ? '<span class="duty"><span class="pulse"></span>正在上岗</span>'
+                          : '<span class="acc-status on"><span class="dot ok"></span>在线</span>';
+    return '<div class="acc-pill">' +
+      '<img class="acc-avatar" src="/api/avatar?qq=' + encodeURIComponent(uid) + '&token=' + encodeURIComponent(TOK) + '" alt="avatar" onerror="letterAvatar(this,\'' + uid + '\')" />' +
+      '<div><div class="acc-nick">' + nick + '</div><div class="acc-qq">QQ：' + uid + ' · ' + esc(sub) + '</div></div>' +
+      dutyHtml + '</div>' + opsBtns;
+  }
+  return '<div class="qrwrap" id="' + qrId + 'Wrap"><div class="qr" id="' + qrId + 'Frame"><div class="scan"></div>' +
+    '<img id="' + qrId + '" src="' + qrSrc + (qrSrc.indexOf('?') >= 0 ? '&' : '?') + 't=1" alt="' + esc(label) + ' 扫码" ' +
+      'onerror="this.style.opacity=.15;var s=document.getElementById(\'' + qrId + 'St\');if(s)s.innerHTML=\'<span class=dot off></span>已登录/暂不可用\'" ' +
+      'onload="this.style.opacity=1;var s=document.getElementById(\'' + qrId + 'St\');if(s)s.innerHTML=\'<span class=dot off></span>待扫码·请尽快\'" />' +
+    '</div></div><span class="acc-status wait" id="' + qrId + 'St"><span class="dot off"></span>待扫码</span>' + opsBtns;
+}
+function letterAvatar(img, text){
+  const t = String(text || '?');
+  const ch = t.charAt(0) || '?';
+  const qq = t.replace(/\D/g, '');
+  const palette = ['#5b8cff','#7b6bff','#36d2a0','#ffb454','#ff6b6b','#2dd4bf','#a78bfa','#f472b6'];
+  let idx = 0;
+  for (let i=0;i<qq.length;i++) idx = (idx + qq.charCodeAt(i)) % palette.length;
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" rx="24" fill="' + palette[idx] +
+    '"/><text x="50" y="54" font-size="52" font-family="-apple-system,Segoe UI,sans-serif" font-weight="600" fill="#fff" text-anchor="middle" dominant-baseline="middle">' + ch + '</text></svg>';
+  if (img) img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+}
+let _lcTimer = null;
+let _loginAccounts = {};   // 全局账号状态，登录卡渲染与轮询共用
+let _lcRendering = false;  // 重渲染中，避免并发
+// 用最新账号状态重渲染某张登录卡；返回是否处于「已登录」
+function renderLoginCard(ctn, sub, qrId){
+  const li = _loginAccounts[ctn] || {};
+  const body = document.getElementById('lcBody_' + ctn);
+  if (!body) return !!li.loggedIn;
+  const qrSrc = '/api/device/qr.png?token=' + encodeURIComponent(TOK) + '&container=' + ctn;
+  body.innerHTML = loginCardHtml(li, ctn, sub, qrSrc, qrId, false);
+  return !!li.loggedIn;
+}
+async function refreshLoginCards(force){
+  // 关键：先拉账号状态。扫码成功后账号变 loggedIn，必须重渲染成头像卡，
+  // 否则 img 仍在（或变成白屏），且后端已登录会返回 409 让二维码加载失败。
+  try{
+    const ac = await api('/device/accounts');
+    const prev = _loginAccounts;
+    _loginAccounts = (ac && ac.accounts) || {};
+    const nowSeapro = renderLoginCard('seapro', '测试', 'lcQr_seapro');
+    const nowSea3 = renderLoginCard('sea3', '生产', 'lcQr_sea3');
+    // 登录态发生变化 → 重排轮询（都已登录则停掉，避免无谓请求/409）
+    if (prev.seapro?.loggedIn !== nowSeapro || prev.sea3?.loggedIn !== nowSea3) startLoginCardsAuto();
+  } catch(e){ /* 拉取失败不影响二维码刷新 */ }
+  const list = [['seapro','lcQr_seapro'], ['sea3','lcQr_sea3']];
+  for (const [ctn, id] of list){
+    const el = document.getElementById(id);
+    if (!el) continue;                       // 已登录 → 无二维码 img，跳过
+    el.src = '/api/device/qr.png?token=' + encodeURIComponent(TOK) + '&container=' + ctn
+      + (force ? '&refresh=1' : '') + '&t=' + Date.now();
+  }
+}
+function startLoginCardsAuto(){
+  if (_lcTimer) { clearInterval(_lcTimer); _lcTimer = null; }
+  // 两张卡都已登录 → 无需轮询
+  const s = _loginAccounts.seapro, t = _loginAccounts.sea3;
+  if (s && s.loggedIn && t && t.loggedIn) return;
+  _lcTimer = setInterval(function(){ refreshLoginCards(false); }, 4000);
+}
+/* [2026-12-01] 容器运维：重启 / 换指纹（seapro 控制台主平台）
+ * label 为 'seapro'(测试) 或 'sea3'(生产)，对应两个 Rosmontis 容器。
+ */
+// [OP-RESULT-MODAL 2026-12-06] 换指纹/重启：明确的进行中态 + 持久结果弹窗，不再一闪而过/too12s误判失败。
+async function containerOp(label, op, btnEl){
+  const t = label === 'sea3' ? 'sea3' : 'seapro';
+  const isFp = op === 'refingerprint';
+  const opName = isFp ? '换指纹并重建容器' : '重启容器';
+  const cname = t==='sea3' ? 'sea3-rosmontis' : 'seapro-rosmontis';
+  if (isFp && !confirm('换指纹会重建 ' + t + ' 容器并清除当前登录，需要重新扫码！确认继续？')) return;
+  if (!isFp && !confirm('确认重启 ' + t + ' 容器？')) return;
+
+  // 按钮禁用 + 常驻进度弹窗（用户全程可见"正在进行"，不用猜）
+  const btn = btnEl || null;
+  const oldHtml = btn ? btn.innerHTML : '';
+  const oldDisabled = btn ? btn.disabled : false;
+  if (btn){ btn.disabled = true; btn.textContent = '处理中…'; }
+  const startAt = Date.now();
+  openModal('<h3 style="margin:0 0 10px;color:var(--acc)">正在'+esc(opName)+'</h3>'
+    + '<div id="opProg" class="hint" style="text-align:center">目标：<b>'+esc(cname)+'</b><br>'
+    + '已用时 <b id="opSec">0</b> 秒，请耐心等待（约 60-90 秒），<b>不要关闭页面</b>…</div>'
+    + '<div style="text-align:center;margin-top:10px;color:#9aa;font-size:12px">页面会持续显示进度，完成后自动弹出结果。</div>');
+  const secTimer = setInterval(function(){ var s=document.getElementById('opSec'); if(s) s.textContent = Math.round((Date.now()-startAt)/1000); }, 1000);
+
+  let d, err=null;
+  try{
+    const path = isFp ? '/system/container/refingerprint' : '/system/container/restart';
+    // 慢操作用 180s 超时（旧版固定12s→必然误报"超时失败"，这是用户"要猜是否完成"的根因）
+    d = await api(path, { method:'POST', body:JSON.stringify({ target:t }), timeoutMs: 180000 });
+  }catch(e){ err = e.message || String(e); }
+  clearInterval(secTimer);
+  if (btn){ btn.disabled = oldDisabled; btn.innerHTML = oldHtml; }
+  const secs = Math.round((Date.now()-startAt)/1000);
+
+  if (err){
+    openModal('<h3 style="margin:0 0 10px;color:var(--err)">❌ '+esc(opName)+'可能未完成</h3>'
+      + '<div class="hint" style="line-height:1.8">操作返回异常：<b>'+esc(err)+'</b><br>'
+      + '已用时 '+secs+' 秒。<br>容器可能仍在后台重建，请稍等 30 秒后点「检查是否已上线」或刷新页面确认，'
+      + '<b>不要急于重复点击</b>（换指纹有冷却）。</div>'
+      + '<div class="row" style="justify-content:center;margin-top:12px"><button class="btn purple" onclick="closeModal();location.reload()">我知道了，刷新页面确认</button></div>');
+    return;
+  }
+  const ok = d && d.ok !== false;
+  const detail = isFp
+    ? (ok ? ('新设备指纹已生成'+(d.new_mac?('：<b>'+esc(d.new_mac)+'</b>'):'')+'。<br><b style="color:#ffb84d">请用手机 QQ 重新扫码登录</b>（旧登录已清除）。')
+            : ('失败原因：'+esc(d.error||'未知')+(d.cooling?'<br>处于冷却期，请稍后再试。':'')))
+    : (ok ? ('容器 <b>'+esc(cname)+'</b> 已重启完成。') : ('失败原因：'+esc(d.error||'未知')));
+  openModal('<h3 style="margin:0 0 10px;color:'+(ok?'#5f5':'var(--err)')+'">'+(ok?'✅':'❌')+' '+esc(opName)+(ok?'完成':'失败')+'</h3>'
+    + '<div class="hint" style="line-height:1.8">'+detail+'<br>总用时 '+secs+' 秒。</div>'
+    + '<div class="row" style="justify-content:center;margin-top:12px"><button class="btn purple" onclick="closeModal()">知道了</button></div>');
+  if (ok && isFp) setTimeout(function(){ try{ refreshLoginCards(true); refreshQr(true); }catch(e){} }, 3000);
+}
+
+async function refreshCardQr(ctn){
+  // 手动刷新前先同步一次账号状态（可能刚扫码登录成功）
+  try{
+    const ac = await api('/device/accounts');
+    _loginAccounts = (ac && ac.accounts) || {};
+    renderLoginCard('seapro', '测试', 'lcQr_seapro');
+    renderLoginCard('sea3', '生产', 'lcQr_sea3');
+    startLoginCardsAuto();
+  } catch(e){}
+  const id = ctn === 'sea3' ? 'lcQr_sea3' : 'lcQr_seapro';
+  const el = document.getElementById(id);
+  if (el) el.src = '/api/device/qr.png?token=' + encodeURIComponent(TOK) + '&container=' + ctn + '&refresh=1&t=' + Date.now();
+}
+
+/* ---------- 原生画面反射 ---------- */
+let _scTimer = null;
+function scrCtn(){
+  const el = document.getElementById('ctnSel');
+  return el ? el.value : 'seapro';
+}
+let _qrTimer = null;
+function refreshQr(force){
+  const im = document.getElementById('qrImg');
+  if (!im) return;
+  const hint = document.getElementById('qrHint');
+  if (hint) hint.textContent = force ? '正在换新码（约 5 秒）…' : '';
+  im.onerror = function(){
+    im.style.opacity = .15;
+    if (hint) hint.textContent = '该容器已登录（无需二维码），或画面暂不可用';
+  };
+  im.onload = function(){ im.style.opacity = 1; if (hint) hint.textContent = ''; };
+  im.src = '/api/device/qr.png?token=' + encodeURIComponent(TOK) + '&container=' + scrCtn()
+    + (force ? '&refresh=1' : '') + '&t=' + Date.now();
+}
+function qrAuto(on){
+  if (_qrTimer) { clearInterval(_qrTimer); _qrTimer = null; }
+  if (on) _qrTimer = setInterval(refreshQr, 30000);
+}
+function stopQrAuto(){ if (_qrTimer) { clearInterval(_qrTimer); _qrTimer = null; } }
+function shotOnce(){
+  const im = document.getElementById('rosScreen');
+  if (!im) return;
+  im.style.display = 'block';
+  im.src = '/api/device/screen.png?token=' + encodeURIComponent(TOK) + '&container=' + scrCtn() + '&t=' + Date.now();
+}
+function refreshScreen(){
+  const im = document.getElementById('rosScreen');
+  if (!im) return;
+  im.src = '/api/device/screen.png?token=' + encodeURIComponent(TOK) + '&container=' + scrCtn() + '&t=' + Date.now();
+}
+async function saveCred(){
+  const acc = (document.getElementById('credAcc')||{}).value || '';
+  const pw = (document.getElementById('credPw')||{}).value || '';
+  if (!pw) { showToast('请先填密码', true); return; }
+  try{
+    const d = await api('/device/credentials', {method:'POST', body: JSON.stringify({container: scrCtn(), account: acc, password: pw})});
+    showToast('已保存账密（容器 ' + d.container + '）');
+    document.getElementById('credPw').value = '';
+  } catch(e){ showToast('保存失败：' + e.message, true); }
+}
+async function autoLogin(){
+  try{
+    const d = await api('/device/autologin', {method:'POST', body: JSON.stringify({container: scrCtn()})});
+    showToast('已执行自动登录（' + (d.steps||[]).length + ' 步），5 秒后刷新');
+    setTimeout(refreshScreen, 5000);
+  } catch(e){ showToast('自动登录失败：' + e.message, true); }
+}
+async function reviveLogin(){
+  try{
+    const d = await api('/device/revive', {method:'POST', body: JSON.stringify({container: scrCtn()})});
+    showToast('已执行 ' + (d.steps||[]).length + ' 步，1 秒后刷新画面');
+    setTimeout(refreshScreen, 1200);
+  } catch(e){ showToast('恢复失败：' + e.message, true); }
+}
+function screenAuto(){ /* 已废弃：不再定时截图 */ }
+function remoteClick(e){
+  const im = e.currentTarget || e.target;
+  const r = im.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  const x = Math.round((e.clientX - r.left) * (1280 / r.width));
+  const y = Math.round((e.clientY - r.top) * (800 / r.height));
+  api('/device/input', {method:'POST', body: JSON.stringify({action:'click', x:x, y:y, container:scrCtn()})})
+    .then(function(){ showToast('已点击 '+x+','+y); setTimeout(refreshScreen, 700); })
+    .catch(function(err){ showToast(err.message, true); });
+}
+function remoteKey(k){
+  api('/device/input', {method:'POST', body: JSON.stringify({action:'key', key:k})})
+    .then(function(){ showToast('已发送 '+k); setTimeout(refreshScreen, 700); })
+    .catch(function(err){ showToast(err.message, true); });
+}
+function stopScreenAuto(){ if (_scTimer) { clearInterval(_scTimer); _scTimer = null; } }
+
+/* ---------- 岗位调度 ---------- */
+async function renderSlots(){
+  const [d, ad] = await Promise.all([api('/slots'), api('/accounts')]);
+  const cands = d.candidates || [];
+  const acctInfo = {};
+  ((ad && ad.accounts) || []).forEach(a=>{ const ka = kernelAccOf(a); acctInfo[a.account] = { label:a.label, online:a.online, adapter:a.adapter, uin:(ka&&ka.user_id)||a.uin, nickname:(ka&&ka.nickname)||nickOf(a.uin, a.label) }; });
+  window._acctInfo = acctInfo;
+  const cards = (d.slots||[]).map(s=>`
+    <div class="card" style="border-color:${s.active?'var(--acc)':'var(--line)'};${s.active?'box-shadow:var(--glow)':''}">
+      <div class="row" style="justify-content:space-between">
+        <div style="display:flex;align-items:center;gap:10px">
+          ${slotAvatarHtml(acctInfo[s.account], s.online)}
+          <div>
+            <b style="color:var(--acc);font-size:15px">${esc(s.label)}</b>
+            ${s.active?'<span class="tag ok" style="margin-left:6px">在岗</span>':''}
+            ${s.enabled===false?'<span class="tag off" style="margin-left:6px">已禁用</span>':''}
+            <div class="s" style="color:var(--dim)">${s.account?esc((acctInfo[s.account]?((acctInfo[s.account].uin?('QQ '+acctInfo[s.account].uin):s.account)+(acctInfo[s.account].label?' · '+acctInfo[s.account].label:'-')):s.account)):'未绑定账号'}</div>
+            ${(acctInfo[s.account]&&acctInfo[s.account].nickname)?'<div class="acc-nick-red" style="font-size:12px">昵称：'+esc(acctInfo[s.account].nickname)+'</div>':''}
+          </div>
+        </div>
+        <span class="tag ${s.online?'ok':'off'}">${s.online?'在线':'离线'}</span>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button class="btn ${s.active?'':'purple'}" ${s.active?'disabled':''} onclick="activateSlot(${s.id})">${s.active?'当前在岗':'上任'}</button>
+        <button class="btn ghost" onclick="editSlot(${s.id})">编辑</button>
+        <button class="btn danger" onclick="delSlot(${s.id})">删除</button>
+      </div>
+    </div>`).join('');
+  $('#view').innerHTML = `
+    <div class="hint">岗位 = 服务位。1 号岗优先上岗；在岗账号离线自动顺位下一个在线岗位；也可手动上任。</div>
+    <div class="row" style="margin-bottom:12px">
+      <button class="btn" onclick="addSlot()">+ 新增岗位</button>
+      <button class="btn ghost" onclick="goAdapterConfig()">接入新账号</button>
+      <span class="hint" style="margin:0">可上岗账号（已接入）：${cands.length?(cands.map(c=>'<code>'+esc(c)+(acctInfo[c]&&acctInfo[c].label?'·'+esc(acctInfo[c].label):'')+'</code>').join(' ')):'（无，请先到适配器管理接入账号）'}</span>
+    </div>
+    <div class="grid c4">${cards || '<div class="card">还没有岗位，点「新增岗位」开始配置</div>'}</div>
+    <div class="hint" style="margin-top:14px">当前在岗：<b>${d.activeSlot==null?'未上岗':esc(String(d.activeSlot))+' 号岗'}</b></div>`;
+  window._slots = d.slots||[]; window._cands = cands;
+}
+function addSlot(){
+  const nextId = ((window._slots||[]).reduce((m,s)=>Math.max(m,Number(s.id)||0),0)) + 1;
+  openSlotModal({ id: nextId, label: nextId+'号岗', account:'', enabled:true, remark:'' }, true);
+}
+function editSlot(id){
+  const s = (window._slots||[]).find(x=>Number(x.id)===Number(id));
+  if(!s) return;
+  openSlotModal(s, false);
+}
+function openSlotModal(slot, isNew){
+  const cands = window._cands || [];
+  const info = window._acctInfo || {};
+  const opts = ['<option value="">（不绑定）</option>'].concat(cands.map(c=>{
+    const m = info[c] || {};
+    return `<option value="${esc(c)}" ${c===slot.account?'selected':''}>${esc(c)}${m.label?' · '+esc(m.label):''}${m.online?' [在线]':' [离线]'}</option>`;
+  }));
+  openModal(`<h3 style="margin:0 0 10px;color:var(--acc)">${isNew?'新增':'编辑'}岗位</h3>
+    <div class="field"><label>岗位编号</label><input id="slotId" type="number" value="${esc(slot.id)}" ${isNew?'':'readonly'} style="${isNew?'':'opacity:.6'}"/></div>
+    <div class="field"><label>名称</label><input id="slotLabel" value="${esc(slot.label||'')}"/></div>
+    <div class="field"><label>绑定账号（已接入账号可选）</label><select id="slotAcc">${opts.join('')}</select></div>
+    <div class="field"><label><input id="slotEnabled" type="checkbox" ${slot.enabled!==false?'checked':''} style="width:auto"/> 启用</label></div>
+    <div class="field"><label>备注</label><input id="slotRemark" value="${esc(slot.remark||'')}"/></div>
+    <div class="row" style="margin-top:12px"><button class="btn" onclick="saveSlot(${isNew})">保存</button>
+    <button class="btn ghost" onclick="closeModal()">取消</button></div>`);
+}
+async function saveSlot(isNew){
+  const body = {
+    id: Number($('#slotId').value),
+    label: $('#slotLabel').value.trim(),
+    account: $('#slotAcc').value,
+    enabled: $('#slotEnabled').checked,
+    remark: $('#slotRemark').value.trim(),
+  };
+  try{ await api('/slots', {method:'POST', body:JSON.stringify(body)}); showToast('已保存（bot 15 秒内感知）'); closeModal(); renderSlots(); }
+  catch(e){ showToast(e.message,true); }
+}
+async function activateSlot(id){
+  try{ const d = await api('/slots/'+id+'/activate', {method:'POST'}); showToast('已上任：'+id+'号岗 → '+d.account); renderSlots(); }
+  catch(e){ showToast(e.message,true); }
+}
+async function delSlot(id){
+  if(!confirm('删除 '+id+' 号岗？')) return;
+  try{ await api('/slots/'+id, {method:'DELETE'}); showToast('已删除'); renderSlots(); }
+  catch(e){ showToast(e.message,true); }
+}
+
+/* ---------- 设备控制台 ---------- */
+async function loadGroupWhitelist(){
+  try { const d = await api('/groupwhitelist'); const el = document.getElementById('gwInput'); if (el && d.ok) el.value = d.list || ''; } catch (e) {}
+}
+async function saveGroupWhitelist(){
+  const v = (document.getElementById('gwInput')||{}).value || '';
+  const st = document.getElementById('gwStatus');
+  if (st) st.textContent = '保存中…';
+  try {
+    const d = await api('/groupwhitelist', { method:'POST', body: JSON.stringify({ list: v }) });
+    if (st) st.textContent = d.ok ? ('已生效: ' + (d.applied||[]).join(' / ')) : ('失败: ' + (d.error||'?'));
+  } catch (e) { if (st) st.textContent = '失败: ' + e.message; }
+}
+async function renderDevice(){
+  const [st, pr, fw, lc, acct] = await Promise.all([
+    api('/device/status'), api('/device/printers'), api('/device/frameworks'), api('/device/license'), api('/accounts')
+  ]);
+  const REG = (acct && acct.accounts) || [];
+  const activeAccount = acct && acct.activeAccount;
+  const L = st.layers || {};
+  const dot = (b)=>`<span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${b?'var(--acc)':'var(--err)'};box-shadow:${b?'var(--glow)':'none'};margin-right:8px"></span>`;
+  const acc = st.account || {};
+  loadGroupWhitelist();
+  const printers = pr.printers || [];
+  $('#view').innerHTML = `    <div class="sec-title">群白名单（桥层过滤 · 留空=不过滤）</div>
+    <div class="card" style="padding:12px;margin-bottom:14px">
+      <div class="hint" style="margin-bottom:8px">非白名单群的消息在 Rosmontis 桥层直接丢弃（多群账号的消息洪峰曾占满QQ进程CPU致命令延迟）。保存即热重载，无需重启容器。</div>
+      <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">
+        <input id="gwInput" type="text" placeholder="群号,群号（如 917023887）" style="flex:1;min-width:220px;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg2,#111);color:var(--fg,#eee)" />
+        <button class="btn sm" onclick="saveGroupWhitelist()">保存并热重载</button>
+        <span id="gwStatus" class="hint" style="margin:0"></span>
+      </div>
+    </div>
+    <div class="sec-title">适配器接入账号（接入成功后显示 · 可在岗位调度中上岗）</div>
+    <div class="row" style="margin-bottom:10px"><button class="btn ghost sm" onclick="goAdapterConfig()">+ 接入新账号（适配器管理）</button></div>
+    <div class="login-grid" id="accGrid">
+      ${REG.length ? REG.map(a=>accountCardHtml(a, a.account===activeAccount)).join('')
+        : '<div class="card">还没有接入账号，点上方按钮到适配器配置里添加。</div>'}
+    </div>
+    <div class="sec-title" style="margin-top:18px">📟 实时日志（seapro 框架）</div>
+    <div class="card" style="padding:12px">
+      <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:8px;align-items:center">
+        <label class="s">显示条数</label>
+        <select id="logLines" onchange="onLogCfgChange()">
+          <option value="50">50</option><option value="100" selected>100</option><option value="300">300</option>
+          <option value="500">500</option><option value="1000">1000</option>
+        </select>
+        <label class="s">级别</label>
+        <select id="logLevel" onchange="onLogCfgChange()">
+          <option value="">全部</option><option value="info">INFO+</option><option value="warn">WARN+</option>
+          <option value="error">ERROR+</option><option value="fatal">FATAL</option>
+        </select>
+        <button class="btn ghost sm" id="logPauseBtn" onclick="toggleLogPause()">⏸ 暂停</button>
+        <button class="btn ghost sm" onclick="clearLogView()">清屏</button>
+        <span class="s" id="logStatus" style="margin-left:auto">连接中…</span>
+      </div>
+      <div id="logView" style="background:#060c10;border:1px solid var(--line);border-radius:8px;padding:10px;height:360px;overflow:auto;font-family:ui-monospace,Consolas,monospace;font-size:11.5px;line-height:1.55;white-space:pre-wrap;word-break:break-all"></div>
+      <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center;border-top:1px solid var(--line);padding-top:10px">
+        <label class="s">日志级别阈值</label>
+        <select id="cfgLevel" onchange="saveLogConfig()">
+          <option value="debug">debug</option><option value="info" selected>info</option><option value="warn">warn</option>
+          <option value="error">error</option><option value="fatal">fatal</option>
+        </select>
+        <label class="s">保存天数</label><input id="cfgDays" type="number" min="1" max="90" value="7" style="width:64px" onchange="saveLogConfig()"/>
+        <label class="s">大小上限(MB)</label><input id="cfgSize" type="number" min="1" max="500" value="50" style="width:70px" onchange="saveLogConfig()"/>
+        <span class="s" id="cfgStatus"></span>
+      </div>
+    </div>
+    <div class="sec-title" style="margin-top:18px">⏰ 定时优雅重启（重置 QQ 自动退出计时器 · 保持长期在线）</div>
+    <div class="card" style="padding:14px" id="arCard">
+      <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center">
+        <label class="s">目标</label>
+        <select id="arTarget"><option value="seapro">主号 seapro</option><option value="sea3">铁柱 sea3</option></select>
+        <label class="s">模式</label>
+        <select id="arMode"><option value="process">进程级(推荐·免扫码)</option><option value="container">容器级(完整重启)</option></select>
+        <label class="s">间隔</label>
+        <select id="arInterval">
+          <option value="60">1 小时</option><option value="180">3 小时</option><option value="360" selected>6 小时</option>
+          <option value="720">12 小时</option><option value="1440">24 小时</option>
+        </select>
+        <button class="btn ghost sm" onclick="saveAutoRestartCfg()">保存</button>
+        <button class="btn purple sm" id="arToggle" onclick="toggleAutoRestart()">启用</button>
+      </div>
+      <div class="row" style="gap:10px;margin-top:10px;align-items:center">
+        <span class="s">状态：</span><span id="arStatus" style="color:var(--acc)">读取中…</span>
+      </div>
+      <div class="s" id="arLast" style="margin-top:6px;line-height:1.6"></div>
+    </div>
+    <div class="sec-title" style="margin-top:18px">🛡️ 风控 / 踢号监控（RiskGuard · 30 秒采样）</div>
+    <div class="card" style="padding:14px" id="rgCard">
+      <div class="s">加载中…</div>
+    </div>
+    <div class="grid c4">
+      <div class="card"><div class="k">当前框架</div>
+        <div class="v" style="font-size:19px">${esc(st.role||'未知')}</div><div class="s">tier ${esc(st.tier||'-')}</div></div>
+      <div class="card"><div class="k">账号在线</div>
+        <div class="v" style="color:${L.account_online?'var(--acc)':'var(--err)'}">${L.account_online?'在线':'离线'}</div>
+        <div class="s">${acc.user_id?esc(acc.user_id+' '+acc.nickname):'—'}</div></div>
+      <div class="card"><div class="k">bot 进程</div>
+        <div class="v" style="color:${L.bot_alive?'var(--acc)':'var(--err)'}">${L.bot_alive?'运行中':'已停'}</div>
+        <div class="s">心跳 ${st.heartbeat?Math.round(st.heartbeat.age_ms/1000)+'s 前':'未知'}</div></div>
+      <div class="card"><div class="k">通道</div>
+        <div class="v" style="color:${L.channel_ok?'var(--acc)':'var(--err)'}">${L.channel_ok?'已连接':'断开'}</div>
+        <div class="s">${(st.adapters||[]).map(a=>esc(a.name)+':'+esc(a.status)).join(' ')||'—'}</div></div>
+    </div>
+    <div class="sec-title">在岗判据（三层同时成立才算在岗）</div>
+    <div class="card">
+      <div style="line-height:2.1">
+        <div>${dot(L.account_online)} 账号在线（QQ get_status.online）</div>
+        <div>${dot(L.bot_alive)} bot 进程（心跳 &lt; 90s）</div>
+        <div>${dot(L.channel_ok)} 通道（适配器有活跃连接）</div>
+        <div style="margin-top:8px;font-weight:600">${dot(L.duty_ok)} 总判据：${L.duty_ok?'在岗，群内可回复':'不在岗'}</div>
+      </div>
+    </div>
+
+    <details style="margin-top:18px">
+      <summary class="sec-title" style="cursor:pointer;user-select:none">🔧 容器工具（一键恢复 / 账密 / 诊断截图）</summary>
+      <div class="card" style="padding:12px">
+        <div class="row" style="margin-bottom:10px;flex-wrap:wrap;gap:8px">
+          <select id="ctnSel" style="background:#0b1a1f;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-size:12px">
+            <option value="seapro">测试容器（382740461）</option>
+            <option value="sea3">生产容器（3878916785）</option>
+          </select>
+          <button class="btn purple" onclick="reviveLogin()">一键恢复登录界面</button>
+          <button class="btn ghost" onclick="shotOnce()">诊断截图（单次）</button>
+        </div>
+        <div class="row" style="flex-wrap:wrap;gap:6px">
+          <input id="credAcc" placeholder="账号(选填)" style="background:#0b1a1f;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-size:12px;width:130px"/>
+          <input id="credPw" type="password" placeholder="密码" style="background:#0b1a1f;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-size:12px;width:130px"/>
+          <button class="btn ghost" onclick="saveCred()">保存账密</button>
+        </div>
+        <div class="hint" style="margin-top:8px">注：账密登录会触发腾讯风控验证，建议用上面的二维码（原生接口直出）。</div>
+        <img id="rosScreen" src="" alt="容器画面" onclick="remoteClick(event)"
+          style="display:none;width:100%;border-radius:8px;border:1px solid var(--line);background:#000;margin-top:10px;cursor:crosshair"
+          onerror="this.style.opacity=.25" onload="this.style.opacity=1"/>
+      </div>
+    </details>
+
+    <div class="sec-title">打印机（只读，不触发打印）</div>
+    <div class="card" style="padding:0"><table><thead><tr><th>队列</th><th>状态</th><th>详情</th></tr></thead><tbody>
+      ${printers.map(p=>`<tr><td><b>${esc(p.name)}</b>${p.name===pr.defaultPrinter?' <span class="tag ok">默认</span>':''}</td>
+        <td><span class="tag ${p.status==='idle'||p.status==='printing'?'ok':'err'}">${esc(p.status)}</span></td>
+        <td style="color:var(--dim)">${esc(p.reason||p.detail||'')}</td></tr>`).join('') || '<tr><td colspan=3>未检测到打印机</td></tr>'}
+    </tbody></table></div>
+
+    <div class="sec-title">框架矩阵（只读）</div>
+    <div class="card" style="padding:0"><table><thead><tr><th>进程</th><th>状态</th><th>重启</th></tr></thead><tbody>
+      ${(fw.procs||[]).map(p=>`<tr><td>${esc(p.name)}</td>
+        <td><span class="tag ${p.status==='online'?'ok':'off'}">${esc(p.status)}</span></td>
+        <td style="color:var(--dim)">${p.restarts!=null?p.restarts:'-'}</td></tr>`).join('') || '<tr><td colspan=3>无数据</td></tr>'}
+    </tbody></table></div>
+    <div class="hint">seapro role=<b>${esc(fw.seaproRole||'-')}</b> · 生产 role=<b>${esc(fw.prodRole||'-')}</b> · 监听端口 ${esc((fw.listeningPorts||[]).join(', ')||'-')}</div>
+
+    <div class="sec-title">授权 / 双系统（只读）</div>
+    <div class="card">
+      ${(()=>{const L2=lc.license||{};return `
+      <div class="grid c4">
+        <div><div class="k">授权状态</div><div class="v" style="font-size:16px;color:${L2.active?'var(--acc)':'var(--err)'}">${L2.active?(L2.permanent?'永久有效':'有效'):'未激活'}</div></div>
+        <div><div class="k">激活码</div><div class="v" style="font-size:12px">${esc(L2.code||'-')}</div></div>
+        <div><div class="k">客户/群上限</div><div class="v" style="font-size:13px">${esc(L2.customer||'-')} / ${L2.maxGroups!=null?L2.maxGroups:'-'}</div></div>
+        <div><div class="k">生产双系统</div><div class="v" style="font-size:13px">${lc.prodDual?(esc(lc.prodDual.licenseType||lc.prodDual.error||'-')):'-'}</div></div>
+      </div>
+      <div class="hint" style="margin:8px 0 0">机器码 ${esc(L2.machineId||'-')}</div>`;})()}
+    </div>
+    <div class="hint">刷新于 ${new Date().toLocaleTimeString()} · <a href="javascript:renderDevice()">重新加载</a></div>`;
+  startAccountCardsAuto();
+  startLogStream();
+}
+// 账号卡片定时轻量刷新（只拉 /accounts，不重渲染整页）
+function startAccountCardsAuto(){
+  if (_lcTimer) { clearInterval(_lcTimer); _lcTimer = null; }
+  if (typeof TAB !== 'undefined' && TAB !== 'device') return;
+  _lcTimer = setInterval(async function(){
+    if (typeof TAB !== 'undefined' && TAB !== 'device') return;
+    try{
+      const d = await api('/accounts');
+      const grid = document.getElementById('accGrid');
+      if (!grid || !d.accounts) return;
+      // 只在账号集合或在线状态变化时重绘，避免每 5s 重建 img 导致二维码闪烁/反复加载
+      const sig = d.accounts.map(a=>a.account+':'+a.online+':'+(a.account===d.activeAccount)).join('|');
+      if (grid.dataset.sig === sig) return;
+      grid.dataset.sig = sig;
+      grid.innerHTML = d.accounts.length
+        ? d.accounts.map(a=>accountCardHtml(a, a.account===d.activeAccount)).join('')
+        : '<div class="card">还没有接入账号，点上方按钮到适配器配置里添加。</div>';
+    }catch(e){}
+  }, 5000);
+}
+function goAdapterConfig(){
+  const btn = document.querySelector('#nav button[data-tab="adapters"]');
+  if (btn) btn.click();
+}
+
+async function qrLogin(refresh){
+  const box = $('#qrbox');
+  if (!box) return;
+  box.innerHTML = '<span class="hint">获取中…</span>';
+  try{
+    const d = await api('/device/qr', {method:'POST', body:JSON.stringify({refresh: refresh !== false})});
+    if (d.online){ box.innerHTML = '<span class="tag ok">已登录，无需扫码</span>'; return; }
+    if (!d.image){ box.innerHTML = '<span style="color:var(--err)">无二维码返回</span>'; return; }
+    const src = String(d.image).startsWith('data:') ? d.image : ('data:image/png;base64,' + d.image);
+    box.innerHTML = '<div style="background:#fff;padding:10px;border-radius:10px;display:inline-block">' +
+      '<img src="' + esc(src) + '" style="width:200px;height:200px;display:block" alt="扫码登录"/></div>' +
+      '<div class="hint">二维码 ' + d.size + ' 字符 · <a href="javascript:qrLogin(true)">换一张</a></div>';
+  }catch(e){ box.innerHTML = '<span style="color:var(--err)">' + esc(e.message) + '</span>'; }
+}
+
+/* ---------- 适配器 ---------- */
+async function renderAdapters(){
+  const [d, ad] = await Promise.all([api('/adapters'), api('/accounts')]);
+  const allAcc = (ad && ad.accounts) || [];
+  window._adp = d.adapters;
+  window._allAccounts = allAcc;
+  const rows = d.adapters.map(a=>{
+    const accs = allAcc.filter(x=>x.adapter===a.name);
+    const onlineN = accs.filter(x=>x.online).length;
+    return `
+    <tr>
+      <td><b style="color:var(--acc)">${esc(a.name)}</b><div class="s" style="color:var(--dim);font-size:11px">${esc(a.label)}</div></td>
+      <td>${esc(a.platform)}</td>
+      <td>${a.priority}</td>
+      <td><span class="tag ${a.enabled?'ok':'off'}">${a.enabled?'启用':'禁用'}</span></td>
+      <td><span class="tag ${onlineN?'ok':'off'}" title="已接入账号 / 在线">${accs.length} 账号 · ${onlineN} 在线</span></td>
+      <td class="row">
+        <button class="btn ${a.enabled?'':'purple'}" onclick="toggleAdapter('${esc(a.name)}', ${!a.enabled})">${a.enabled?'禁用':'启用'}</button>
+        <button class="btn ghost" onclick="editAdapter('${esc(a.name)}')">配置</button>
+      </td>
+    </tr>`;}).join('');
+  $('#view').innerHTML = `
+    <div class="hint">适配器 = 接入通道。每个适配器可接入多个账号；「配置」里管理账号 + 连接参数。启用/连接改动需重启 bot 生效（左侧「系统管理」）。</div>
+    <div class="card" style="padding:0"><table><thead><tr><th>适配器</th><th>平台</th><th>优先级</th><th>状态</th><th>接入账号</th><th>操作</th></tr></thead><tbody>${rows||'<tr><td colspan=6>无</td></tr>'}</tbody></table></div>`;
+}
+// 已接入账号条目卡片：只显示头像/昵称/账号/在线状态/框架线路（2026-11-29 两栏改造）
+function adapterAccountCard(a){
+  const uid = esc(String(a.uin||a.account||'?'));
+  const line = a.endpointSource==='custom' ? '自定义反代' : (a.endpointSource==='preset' ? '预制线路' : esc(a.adapter||''));
+  return '<div class="acc-pill" style="margin-bottom:8px;flex-wrap:wrap">' +
+    '<img class="acc-avatar" src="/api/avatar?qq='+encodeURIComponent(uid)+'&token='+encodeURIComponent(TOK)+'" alt="avatar" onerror="letterAvatar(this,\''+uid+'\')" />' +
+    '<div style="flex:1;min-width:120px"><div class="acc-nick">'+esc(a.label||('QQ '+uid))+'</div>' +
+      '<div class="acc-qq">'+esc(a.account||'')+'</div>' +
+      '<div class="s" style="color:var(--dim);font-size:11px;margin-top:2px">线路：'+line+'</div></div>' +
+    '<span class="tag '+(a.online?'ok':'off')+'">'+(a.online?'在线':(a.registered?'离线':'待连接'))+'</span>' +
+    '<button class="btn ghost sm" onclick="toggleAccount(\''+esc(a.account)+'\','+(!a.enabled)+')">'+(a.enabled?'停用':'启用')+'</button>' +
+    '<button class="btn danger sm" onclick="delAccount(\''+esc(a.account)+'\',\''+esc(a.adapter)+'\')">移除</button>' +
+  '</div>';
+}
+function adapterAccountsHtml(name){
+  const accs = (window._allAccounts||[]).filter(x=>x.adapter===name);
+  if (!accs.length) return '<div class="hint">该适配器尚未接入账号。请在右侧「新增账号接入」添加。</div>';
+  return accs.map(adapterAccountCard).join('');
+}
+function editAdapter(name){
+  const a = (window._adp||[]).find(x=>x.name===name); if(!a) return;
+  const fields = (a.fields||[]).map(f=>{
+    const v = a.config[f.key]!==undefined ? a.config[f.key] : f.value;
+    if (f.type==='bool') return `<div class="field"><label>${esc(f.label)}</label><input type="checkbox" data-k="${esc(f.key)}" ${v?'checked':''} style="width:auto"/></div>`;
+    return `<div class="field"><label>${esc(f.label)}</label><input data-k="${esc(f.key)}" type="${f.type==='password'?'password':(f.type==='number'?'number':'text')}" value="${esc(v)}"/></div>`;
+  }).join('');
+  // 该适配器的预制默认反代地址（按适配器名匹配；用户可覆盖）
+  const preset = adapterPreset(name);
+  openModal(`<h3 style="margin:0 0 4px;color:var(--acc);letter-spacing:1px">配置 ${esc(a.label)}</h3>
+    <div class="hint">左栏：已接入账号 · 右栏：新增账号接入（填反代地址即可接入已运行客户端）。</div>
+    <div class="grid" style="grid-template-columns:1fr 1fr;gap:16px;margin-top:12px">
+      <div>
+        <div class="sec-title" style="margin-top:0">已接入账号（每平台可多账号）</div>
+        <div id="adapterAccList">${adapterAccountsHtml(name)}</div>
+      </div>
+      <div>
+        <div class="sec-title" style="margin-top:0">新增账号接入</div>
+        <div class="field"><label>反代地址（客户端 HTTP API 根地址）</label>
+          <input id="newAccEndpoint" value="${esc(preset.url)}" placeholder="http://127.0.0.1:23002"/></div>
+        <div class="field"><label>API Token（留空用预制默认）</label>
+          <input id="newAccToken" value="${esc(preset.token)}" placeholder="Bearer token"/></div>
+        <div class="field"><label>QQ 号</label>
+          <input id="newAccUin" placeholder="5~15 位数字"/></div>
+        <div class="field"><label>备注（选填）</label>
+          <input id="newAccLabel" placeholder="如：主号"/></div>
+        <div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:8px">
+          <button class="btn ghost sm" onclick="fillPreset('${esc(name)}')">填入预制默认参数</button>
+        </div>
+        <button class="btn purple" onclick="addAccount('${esc(name)}')">+ 接入账号</button>
+      </div>
+    </div>
+    <div class="sec-title" style="margin-top:16px">适配器连接参数（高级）</div>
+    <div class="hint">留空表示使用默认值；密码类字段显示 ****** 表示已配置。</div>
+    ${fields||'<div class="hint">该适配器暂无可视化参数</div>'}
+    <div class="row" style="margin-top:14px"><button class="btn" onclick="saveAdapter('${esc(name)}')">保存连接参数</button>
+    <button class="btn ghost" onclick="closeModal()">关闭</button></div>`);
+}
+// 适配器预制默认参数（反代地址 + token）
+function adapterPreset(name){
+  if (name === 'sea3' || /^sea3/i.test(name)) return {url:'http://127.0.0.1:23000', token:'sea3verify-token-20261121'};
+  if (name === 'ros-qq' || name === 'ncqq') return {url:'http://127.0.0.1:23002', token:'seapro-test-token-20261124'};
+  return {url:'', token:''}; // 其他适配器：用户填反代地址
+}
+function fillPreset(name){
+  const p = adapterPreset(name);
+  const e = document.getElementById('newAccEndpoint'), t = document.getElementById('newAccToken');
+  if (e) e.value = p.url;
+  if (t) t.value = p.token;
+  showToast(p.url ? '已填入预制默认参数' : '该适配器无预制地址，请手填反代地址');
+}
+async function addAccount(name){
+  const uin = ($('#newAccUin')||{}).value ? $('#newAccUin').value.trim() : '';
+  const label = ($('#newAccLabel')||{}).value ? $('#newAccLabel').value.trim() : '';
+  const endpoint = ($('#newAccEndpoint')||{}).value ? $('#newAccEndpoint').value.trim() : '';
+  const apiToken = ($('#newAccToken')||{}).value ? $('#newAccToken').value.trim() : '';
+  if (!/^\d{5,15}$/.test(uin)) { showToast('QQ 号必须是 5~15 位数字',true); return; }
+  if (endpoint && !/^https?:\/\//i.test(endpoint)) { showToast('反代地址须以 http:// 或 https:// 开头',true); return; }
+  try{
+    const r = await api('/accounts', {method:'POST', body:JSON.stringify({adapter:name, uin, label, endpoint, apiToken})});
+    showToast('已接入 '+name+':'+uin+' · 线路 '+(r.endpoint||'(默认)')+'（设备控制台/岗位调度已联动）');
+    const ad = await api('/accounts'); window._allAccounts = ad.accounts||[];
+    const box = document.getElementById('adapterAccList'); if (box) box.innerHTML = adapterAccountsHtml(name);
+    $('#newAccUin').value=''; $('#newAccLabel').value='';
+  }catch(e){ showToast(e.message,true); }
+}
+async function delAccount(account, adapterName){
+  if(!confirm('移除接入账号 '+account+'？岗位若绑定了它也会解绑。')) return;
+  try{
+    await api('/accounts?account='+encodeURIComponent(account), {method:'DELETE'});
+    showToast('已移除');
+    const ad = await api('/accounts'); window._allAccounts = ad.accounts||[];
+    const box = document.getElementById('adapterAccList'); if (box) box.innerHTML = adapterAccountsHtml(adapterName);
+  }catch(e){ showToast(e.message,true); }
+}
+async function toggleAccount(account, enabled){
+  try{
+    await api('/accounts/toggle', {method:'POST', body:JSON.stringify({account, enabled})});
+    showToast(enabled?'已启用':'已停用');
+    const ad = await api('/accounts'); window._allAccounts = ad.accounts||[];
+    // 找到当前打开的适配器名
+    const first = (window._allAccounts||[]).find(x=>x.account===account);
+    if (first){
+      const box=document.getElementById('adapterAccList');
+      if (box) box.innerHTML = adapterAccountsHtml(first.adapter);
+    }
+  }catch(e){ showToast(e.message,true); }
+}
+async function saveAdapter(name){
+  const patch = {};
+  $('#modalBox').querySelectorAll('[data-k]').forEach(el=>{ patch[el.dataset.k] = el.type==='checkbox' ? el.checked : (el.value==='******'?'':el.value); });
+  try{ await api('/adapters/'+encodeURIComponent(name)+'/config', {method:'PUT', body:JSON.stringify({patch})}); showToast('已保存'); closeModal(); }
+  catch(e){ showToast(e.message,true); }
+}
+async function toggleAdapter(name, enabled){
+  try{ await api('/adapters/'+encodeURIComponent(name)+'/toggle', {method:'POST', body:JSON.stringify({enabled})}); showToast(enabled?'已启用':'已禁用'); renderAdapters(); }
+  catch(e){ showToast(e.message,true); }
+}
+
+/* ---------- 插件 ---------- */
+async function renderPlugins(){
+  const d = await api('/plugins');
+  const rows = d.plugins.map(p=>`
+    <tr>
+      <td><b>${esc(p.name)}</b><div class="s" style="color:var(--dim);font-size:11px">${p.version?('v'+esc(p.version)+' · '):''}${p.sizeKB} KB</div></td>
+      <td style="color:var(--dim)">${esc(p.desc||'—')}</td>
+      <td><span class="tag ${p.loaded?'ok':(p.enabled?'off':'off')}">${p.loaded?'已加载':(p.enabled?'待加载':'已禁用')}</span>${p.error?'<div class="tag err">'+esc(p.error)+'</div>':''}</td>
+      <td class="row">
+        <button class="btn ${p.enabled?'':'purple'}" onclick="togglePlugin('${esc(p.name)}', ${!p.enabled})">${p.enabled?'禁用':'启用'}</button>
+        <button class="btn ghost" onclick="editPlugin('${esc(p.name)}')">参数</button>
+        <button class="btn danger" onclick="uninstallPlugin('${esc(p.name)}')">卸载</button>
+      </td>
+    </tr>`).join('');
+  $('#view').innerHTML = `
+    <div class="hint">插件加载成功会自动进入「插件市场」并标记已安装。禁用/卸载均为软操作（卸载移入 data/plugins-removed，可恢复）。</div>
+    <div class="card" style="padding:0"><table><thead><tr><th>插件</th><th>说明</th><th>状态</th><th>操作</th></tr></thead><tbody>${rows||'<tr><td colspan=4>暂无插件</td></tr>'}</tbody></table></div>`;
+}
+async function togglePlugin(name, enabled){
+  try{ await api('/plugins/'+encodeURIComponent(name)+'/toggle', {method:'POST', body:JSON.stringify({enabled})}); showToast(enabled?'已启用':'已禁用'); renderPlugins(); }
+  catch(e){ showToast(e.message,true); }
+}
+async function uninstallPlugin(name){
+  if(!confirm('确认卸载插件 '+name+' ？将移入隔离目录，可恢复。')) return;
+  try{ await api('/plugins/'+encodeURIComponent(name), {method:'DELETE'}); showToast('已卸载'); renderPlugins(); }
+  catch(e){ showToast(e.message,true); }
+}
+async function editPlugin(name){
+  try{
+    const d = await api('/plugins/'+encodeURIComponent(name)+'/config');
+    const fields = d.schema || [];
+    const form = fields.map(f=>{
+      const v = (f.value===null||f.value===undefined) ? '' : f.value;
+      if (f.type === 'bool') return `<div class="field"><label>${esc(f.label)}</label><input type="checkbox" data-pk="${esc(f.key)}" ${v?'checked':''} style="width:auto"/></div>`;
+      if (f.type === 'number') return `<div class="field"><label>${esc(f.label)}</label><input data-pk="${esc(f.key)}" type="number" value="${esc(v)}"/></div>`;
+      if (f.type === 'array') return `<div class="field"><label>${esc(f.label)}<span class="s"> · 每行一项</span></label><textarea data-pk="${esc(f.key)}" data-t="array" style="height:70px">${esc((Array.isArray(f.value)?f.value:[]).join('\n'))}</textarea></div>`;
+      if (f.type === 'json') return `<div class="field"><label>${esc(f.label)}<span class="s"> · JSON</span></label><textarea data-pk="${esc(f.key)}" data-t="json" style="height:90px;font-family:ui-monospace,Consolas,monospace">${esc(JSON.stringify(f.value,null,2))}</textarea></div>`;
+      return `<div class="field"><label>${esc(f.label)}${f.desc?'<span class="s"> · '+esc(f.desc)+'</span>':''}</label><input data-pk="${esc(f.key)}" value="${esc(v)}"/></div>`;
+    }).join('');
+    openModal(`<h3 style="margin:0 0 4px;color:var(--acc)">${esc(name)} 参数</h3>
+      <div class="hint">表单由插件 schema 自动生成，保存后自动热重载。</div>
+      ${form || '<div class="hint">该插件无可配置项，可直接在下方 JSON 编辑。</div>'}
+      <details style="margin-top:12px"><summary class="hint" style="cursor:pointer">高级：直接编辑 JSON</summary>
+        <textarea id="pcfgRaw" style="width:100%;height:200px;font-family:ui-monospace,Consolas,monospace;margin-top:8px">${esc(JSON.stringify(d.config||{},null,2))}</textarea>
+      </details>
+      <div class="row" style="margin-top:14px"><button class="btn" onclick="savePluginForm('${esc(name)}')">保存并重载</button>
+      <button class="btn ghost" onclick="closeModal()">取消</button></div>`);
+  }catch(e){ showToast(e.message,true); }
+}
+async function savePluginForm(name){
+  const fields = {};
+  let parseErr = null;
+  $('#modalBox').querySelectorAll('[data-pk]').forEach(el=>{
+    const k = el.dataset.pk;
+    try{
+      if (el.type === 'checkbox') fields[k] = el.checked;
+      else if (el.tagName === 'TEXTAREA'){
+        if (el.dataset.t === 'array') fields[k] = el.value.split('\n').map(s=>s.trim()).filter(Boolean);
+        else if (el.dataset.t === 'json') fields[k] = JSON.parse(el.value);
+        else fields[k] = el.value;
+      }
+      else if (el.type === 'number') fields[k] = el.value === '' ? null : Number(el.value);
+      else fields[k] = el.value;
+    }catch(e){ parseErr = k + ': ' + e.message; }
+  });
+  if (parseErr) return showToast('JSON 格式错误 -> ' + parseErr, true);
+  // 无表单字段时用高级 JSON
+  let payload = { fields };
+  if (!Object.keys(fields).length){
+    try{ payload = { config: JSON.parse($('#pcfgRaw').value) }; }
+    catch(e){ return showToast('JSON 格式错误: '+e.message, true); }
+  }
+  try{ await api('/plugins/'+encodeURIComponent(name)+'/config', {method:'PUT', body:JSON.stringify(payload)}); showToast('已保存并热重载'); closeModal(); }
+  catch(e){ showToast(e.message,true); }
+}
+
+/* ---------- 市场 ---------- */
+async function renderMarket(){
+  const d = await api('/market');
+  const rows = d.market.map(m=>`
+    <tr>
+      <td><b>${esc(m.name)}</b>${m.kind==='adapter'?' <span class="tag ok">适配器</span>':''}
+        <div class="s" style="color:var(--dim);font-size:11px">${m.version?('v'+esc(m.version)):''} ${m.author?('· '+esc(m.author)):''}</div></td>
+      <td style="color:var(--dim)">${esc(m.desc||'—')}</td>
+      <td>${m.installed?'<span class="tag ok">'+(m.kind==='adapter'?'已启用':'已安装')+'</span>':'<span class="tag off">'+(m.kind==='adapter'?'未启用':'未安装')+'</span>'}</td>
+      <td class="row">${m.kind==='adapter'
+        ? `<button class="btn ${m.installed?'purple':''}" onclick="toggleAdapter('${esc(m.name)}', ${!m.installed})">${m.installed?'禁用':'启用'}</button>`
+        : `<button class="btn" ${m.installed?'disabled':''} onclick="installPlugin('${esc(m.name)}')">${m.installed?'已安装':'一键安装'}</button>`}</td>
+    </tr>`).join('');
+  $('#view').innerHTML = `
+    <div class="row" style="margin-bottom:12px">
+      <button class="btn purple" onclick="gitSyncMarket()">从 Git 同步市场</button>
+      <span class="hint" style="margin:0">需先在「系统管理 → 系统配置」填 market_git_url</span>
+    </div>
+    <div class="hint">市场来源：插件加载成功自动登记 + Git 仓库同步 + 手动放入 data/market/&lt;name&gt;/</div>
+    <div class="card" style="padding:0"><table><thead><tr><th>插件</th><th>说明</th><th>状态</th><th>操作</th></tr></thead><tbody>${rows||'<tr><td colspan=4>市场为空</td></tr>'}</tbody></table></div>`;
+  window._market = d.market || [];
+}
+async function gitSyncMarket(){
+  try{
+    const d = await api('/market/git-sync', {method:'POST', body:JSON.stringify({})});
+    showToast('同步完成，导入 ' + d.imported + ' 个插件');
+    renderMarket();
+  }catch(e){ showToast(e.message, true); }
+}
+async function installPlugin(name){
+  try{ await api('/market/'+encodeURIComponent(name)+'/install', {method:'POST'}); showToast('已安装'); renderMarket(); }
+  catch(e){ showToast(e.message,true); }
+}
+
+/* ---------- 系统 ---------- */
+async function renderSystem(){
+  $('#view').innerHTML = `
+    <div class="grid c4">
+      <div class="card"><div class="k">备份</div><div class="s">打包 data + plugins + config 到 backup/</div>
+        <div class="row" style="margin-top:10px"><button class="btn" onclick="doBackup()">立即备份</button></div></div>
+      <div class="card"><div class="k">Git 同步</div><div class="s">commit 并 push 插件与配置</div>
+        <div class="row" style="margin-top:10px"><button class="btn purple" onclick="doGitSync()">同步到 Git</button></div></div>
+      <div class="card"><div class="k">日志</div><div class="s">查看 bot / 后台日志尾部</div>
+        <div class="row" style="margin-top:10px"><button class="btn ghost" onclick="showLogs('bot')">bot 日志</button>
+        <button class="btn ghost" onclick="showLogs('admin')">后台日志</button></div></div>
+      <div class="card"><div class="k">重启 bot</div><div class="s">改完配置后重启生效</div>
+        <div class="row" style="margin-top:10px"><button class="btn purple" onclick="restartBot()">重启 seapro-bot</button></div></div>
+    </div>
+    <div class="sec-title">系统配置（bot 主配置 · 保存后重启生效）</div>
+    <div class="card" id="syscfg">加载中...</div>
+    <div class="sec-title">操作结果</div>
+    <pre id="sysout">（尚无操作）</pre>`;
+  loadSysConfig();
+}
+async function loadSysConfig(){
+  try{
+    const d = await api('/system/config');
+    const fields = d.groups || [];
+    const form = fields.map(f=>{
+      const v = (f.value===null||f.value===undefined) ? '' : f.value;
+      if (f.type === 'bool') return `<div class="field"><label>${esc(f.label)}</label><input type="checkbox" data-sys="${esc(f.key)}" ${v?'checked':''} style="width:auto"/></div>`;
+      if (f.type === 'number') return `<div class="field"><label>${esc(f.label)}</label><input data-sys="${esc(f.key)}" type="number" value="${esc(v)}"/></div>`;
+      if (f.type === 'array') return `<div class="field"><label>${esc(f.label)}<span class="s"> · 每行一项</span></label><textarea data-sys="${esc(f.key)}" data-t="array" style="height:72px">${esc((Array.isArray(f.value)?f.value:[]).join('\n'))}</textarea></div>`;
+      if (f.type === 'password') return `<div class="field"><label>${esc(f.label)}</label><input data-sys="${esc(f.key)}" type="password" value="${esc(v)}" placeholder="留空或 ****** 表示不改"/></div>`;
+      return `<div class="field"><label>${esc(f.label)}</label><input data-sys="${esc(f.key)}" value="${esc(v)}"/></div>`;
+    }).join('');
+    $('#syscfg').innerHTML = (form || '<div class="hint">无可配置项</div>') +
+      `<div class="row" style="margin-top:12px"><button class="btn" onclick="saveSysConfig()">保存配置</button>
+       <span class="hint" style="margin:0">保存会自动备份配置文件</span></div>`;
+  }catch(e){ $('#syscfg').innerHTML = '<span style="color:var(--err)">加载失败：'+esc(e.message)+'</span>'; }
+}
+async function saveSysConfig(){
+  const fields = {};
+  document.querySelectorAll('[data-sys]').forEach(el=>{
+    const k = el.dataset.sys;
+    if (el.type === 'checkbox') fields[k] = el.checked;
+    else if (el.tagName === 'TEXTAREA') fields[k] = el.value.split('\n').map(s=>s.trim()).filter(Boolean);
+    else if (el.type === 'number') fields[k] = el.value === '' ? null : Number(el.value);
+    else fields[k] = el.value;
+  });
+  try{ const r = await api('/system/config', {method:'PUT', body:JSON.stringify({fields})}); showToast('已保存，重启 bot 后生效'); $('#sysout').textContent = '备份: ' + (r.backup||''); }
+  catch(e){ showToast(e.message,true); }
+}
+async function restartBot(){
+  if(!confirm('确认重启 seapro-bot？')) return;
+  $('#sysout').textContent = '重启中...';
+  try{ const d = await api('/system/restart-bot', {method:'POST'}); $('#sysout').textContent = d.output || '已提交'; showToast('已重启'); }
+  catch(e){ $('#sysout').textContent = '失败: '+e.message; showToast(e.message,true); }
+}
+async function doBackup(){
+  $('#sysout').textContent = '备份中...';
+  try{ const d = await api('/system/backup', {method:'POST'}); $('#sysout').textContent = d.file + '\n' + (d.output||''); showToast('备份完成'); }
+  catch(e){ $('#sysout').textContent = '失败: '+e.message; showToast(e.message,true); }
+}
+async function doGitSync(){
+  $('#sysout').textContent = '同步中...';
+  try{ const d = await api('/system/git-sync', {method:'POST'}); $('#sysout').textContent = (d.commit||'') + '\n' + (d.push||''); showToast('同步完成'); }
+  catch(e){ $('#sysout').textContent = '失败: '+e.message; showToast(e.message,true); }
+}
+async function showLogs(f){
+  try{ const d = await api('/system/logs?file='+f); $('#sysout').textContent = d.text || '(空)'; }
+  catch(e){ showToast(e.message,true); }
+}
+
+/* ---------- 模态/工具 ---------- */
+function openModal(html){ $('#modalBox').innerHTML = html; $('#modal').classList.add('on'); }
+function closeModal(){ $('#modal').classList.remove('on'); }
+$('#modal').onclick = (e)=>{ if(e.target.id==='modal') closeModal(); };
+
+refresh();
+setInterval(()=>{ if(TAB==='dash') refresh(); }, 15000);
+
+/* ---------- [SEAPRO 2026-12-08] 定时优雅重启 + RiskGuard 卡片 ---------- */
+let _arCfg = null;
+async function loadAutoRestartCfg(){
+  try{
+    const d = await api('/system/autorestart');
+    _arCfg = d.config || {};
+    if($('#arTarget')) $('#arTarget').value = _arCfg.target || 'seapro';
+    if($('#arMode')) $('#arMode').value = _arCfg.mode || 'process';
+    if($('#arInterval')) $('#arInterval').value = String(_arCfg.intervalMin || 360);
+    updateArToggle(); tickArStatus();
+  }catch(e){}
+}
+function updateArToggle(){
+  const b = $('#arToggle'); if(!b) return;
+  b.textContent = (_arCfg && _arCfg.enabled) ? '停用' : '启用';
+}
+function tickArStatus(){
+  const el = $('#arStatus'); if(!el || !_arCfg) return;
+  if(!_arCfg.enabled){ el.textContent='已停用'; el.style.color='#9aa'; }
+  else{
+    const left = (_arCfg.nextAt||0) - Date.now();
+    if(left<=0){ el.textContent='即将执行…'; el.style.color='#ffb84d'; }
+    else{
+      const h=Math.floor(left/3600000), m=Math.floor(left%3600000/60000), sec=Math.floor(left%60000/1000);
+      el.textContent='下次重启：'+h+'小时'+m+'分'+sec+'秒'; el.style.color='var(--acc)';
+    }
+  }
+  const last = $('#arLast');
+  if(last) last.textContent = _arCfg.lastResult ? ('上次：'+_arCfg.lastResult) : '尚未执行过';
+}
+async function saveAutoRestartCfg(){
+  const body = {
+    target: ($('#arTarget')||{}).value || 'seapro',
+    mode: ($('#arMode')||{}).value || 'process',
+    intervalMin: Number(($('#arInterval')||{}).value || 360),
+    enabled: !!(_arCfg && _arCfg.enabled)
+  };
+  try{ const d=await api('/system/autorestart',{method:'POST',body:JSON.stringify(body)}); _arCfg=d.config; updateArToggle(); tickArStatus(); showToast('定时重启配置已保存'); }
+  catch(e){ showToast(e.message,true); }
+}
+async function toggleAutoRestart(){
+  const body = { enabled: !(_arCfg && _arCfg.enabled) };
+  try{ const d=await api('/system/autorestart',{method:'POST',body:JSON.stringify(body)}); _arCfg=d.config; updateArToggle(); tickArStatus(); showToast(_arCfg.enabled?'已启用定时重启':'已停用定时重启'); }
+  catch(e){ showToast(e.message,true); }
+}
+async function refreshRiskGuardCard(){
+  const el=$('#rgCard'); if(!el) return;
+  try{
+    const d=await api('/system/riskguard/state');
+    const s=d.state||{}, accs=s.accounts||{};
+    const one=(name,a)=>{
+      if(!a) return '';
+      const r=a.ready||{}, cs=a.container_state||{}, fp=a.fingerprint||{};
+      const on=!!r.online, score=(a.risk_score==null?'-':a.risk_score);
+      const why=(a.risk_reasons||[]).join('、')||'无';
+      const kh=a.keyword_hits||{}, hits=Object.keys(kh).map(k=>k+'×'+kh[k]).join(' ')||'无';
+      const mi=String(fp.machine_info||'-').replace(/\u0000/g,'').replace(/^\s+/,'').trim();
+      return '<div style="margin-bottom:10px;padding:10px;border:1px solid var(--line);border-radius:8px">'
+        +'<div style="font-size:14px;font-weight:700;color:var(--acc)">'+esc(name)+' <span style="font-size:12px;color:'+(on?'#5f5':'var(--err)')+'">'+(on?'● 在线':'● 离线')+'</span></div>'
+        +'<div class="s" style="line-height:1.9;margin-top:4px">'
+        +'容器 '+esc(cs.status||'-')+' · 重启 '+esc(cs.restarts||'0')+' 次 · 风险分 <b style="color:'+(Number(score)>50?'var(--err)':'#ffb84d')+'">'+esc(score)+'</b><br>'
+        +'QQ '+esc(fp.qq_ver||'-')+' · 指纹 '+esc(mi)+'<br>'
+        +'关键字：'+esc(hits)+'<br>风险原因：'+esc(why)
+        +'</div></div>';
+    };
+    const cross=(s.cross_account&&s.cross_account.shared_features||[]);
+    el.innerHTML = '<div class="s" style="margin-bottom:8px">采样 '+esc(s.ts||'-')+' · 独立面板 23457</div>'
+      + one('主号',accs['主号']) + one('铁柱',accs['铁柱'])
+      + (cross.length ? '<div class="s">跨号共同特征：'+esc(cross.join('、'))+'</div>' : '');
+  }catch(e){ el.innerHTML='<div class="s" style="color:var(--err)">读取监控状态失败：'+esc(e.message)+'</div>'; }
+}
+setInterval(function(){
+  if($('#arCard') && !_arCfg) loadAutoRestartCfg();
+  if($('#rgCard')) refreshRiskGuardCard();
+}, 10000);
+setInterval(tickArStatus, 1000);
+
+</script>
+</body>
+</html>

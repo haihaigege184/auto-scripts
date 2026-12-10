@@ -1,0 +1,128 @@
+{
+  "botName": "SEAPRO_Bot",
+  "port": 13031,
+  "database": {
+    "path": "./database/db.sqlite"
+  },
+  "superAdmin": "382740461",
+  "developer": "382740461",
+  "ws_port": 9095,
+  "ws_path": "/api/bot/qqws",
+  "notify_groups": [
+    "917023887"
+  ],
+  "printer": {
+    "default": "HP_LaserJet_P2015_Series",
+    "printers": [
+      "HP_LaserJet_P2015_Series"
+    ]
+  },
+  "napcat_host": "127.0.0.1",
+  "napcat_port": 23002,
+  "napcat_token": "seapro-test-token-20261124",
+  "demo_mode": {
+    "917023887": true,
+    "942202891": true
+  },
+  "recall_enabled": false,
+  "license": {
+    "enabled": true,
+    "trialDays": 14,
+    "activationServer": "http://127.0.0.1:3457",
+    "machineIdPath": "/root/sea2/config/machine-id",
+    "licensePath": "/root/sea2/license.json",
+    "publicKeyPath": "/root/sea1/licensing/public.key",
+    "publicKey": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAssTrUTD+yFGAf7T3skK4\nz19Z19uK023jyUF+nhjy2cgxAwlklUg/DX6iWIgCEGWva/2quYs1Mcmtvr/zEr5o\nIzaEDh2OTok1se2lg2xMoPojpyMCvSYtkeKqi5hStjR8pnB6araLS5qk32FfaqAM\nE6vrHv9b+B2NxqV6+LaBQOnqtrXg76iWXEFvp+9iLbIsXzS06+Qelnwgh1XQUQ8V\nb+8BPN41/+0QRVG7PRB04F1S5HG7TjUzp73soAsgI31XXHCmzQAB3Dj+n99LDr69\nt3NeCVwTwKtfpii6mG9JHSHM8DDr4O7d0mgFTr0zrvcxbdObroCu8cBhERGpTeVi\nQQIDAQAB\n-----END PUBLIC KEY-----",
+    "monitorToken": "d7a0bdc5c34045fa9e084bb9a29fd1d89285dbc43ad5b271031507e7831011f4",
+    "adminToken": "5f0227f78c17a70be8d2b86b7e2de931f0d0f551b8fbf06a28291ed88962bb96",
+    "botNotifyToken": "9854bd49396e81070aaf6199e1dcb17e1c0633d9dfffc073038faf75713cfcd1"
+  },
+  "machineIdPath": "/root/sea2/config/machine-id",
+  "sysName": "SEAPRO",
+  "ql_notify_whitelist": [],
+  "tg": {
+    "enabled": false,
+    "token": "",
+    "proxy": "socks5h://127.0.0.1:10808",
+    "apiBase": "https://api.telegram.org",
+    "chatIds": [],
+    "downloadDir": "/root/pg-inbox",
+    "pollTimeout": 50,
+    "requestTimeout": 70000,
+    "skipBacklog": true,
+    "localMode": false,
+    "downloadLimitMB": 20,
+    "mtproto": {
+      "apiId": 0,
+      "apiHash": "",
+      "botToken": ""
+    }
+  },
+  "tg_watch": {
+    "enabled": true,
+    "downloadDir": "/root/pg-inbox",
+    "patterns": [
+      "pg",
+      "\\.zip$",
+      "\\.apk$",
+      "\\.jar$",
+      "\\.rar$",
+      "\\.7z$"
+    ],
+    "notifyGroups": [],
+    "compareEnabled": true,
+    "maxFileMB": 300,
+    "minFileMB": 5,
+    "autoUpdate": true,
+    "updateUrl": "http://127.0.0.1:8099/api/pkg/update",
+    "updateTimeoutMs": 600000
+  },
+  "pkg_inbox": {
+    "enabled": true,
+    "groups": [
+      "942202891"
+    ],
+    "requireName": "^pg\\.202",
+    "minFileMB": 5,
+    "maxFileMB": 600,
+    "downloadDir": "/root/pg-inbox",
+    "updateUrl": "http://127.0.0.1:8099/api/pkg/update",
+    "compareUrl": "http://127.0.0.1:8099/api/pkg/compare",
+    "updateTimeoutMs": 600000,
+    "autoUpdate": true,
+    "skipBacklog": true,
+    "fallbackIntervalSec": 0,
+    "startupScan": true
+  },
+  "admin_group_id": "917023887",
+  "adapters": {
+    "ros-qq": {
+      "label": "ros qq（Rosmontis 通道）",
+      "platform": "qq",
+      "priority": 10,
+      "enabled": true,
+      "ws_port": 9095
+    },
+    "ncqq": {
+      "label": "ncqq（NapCat 通道）",
+      "platform": "qq",
+      "priority": 20,
+      "enabled": false,
+      "ws_port": 9096,
+      "napcat_host": "127.0.0.1",
+      "napcat_port": 4000,
+      "napcat_token": "",
+      "remark": "保留给未来真实NapCat客户端接入, 当前停用"
+    },
+    "ros-qq-sea3": {
+      "label": "ros qq 2号岗（Rosmontis sea3）",
+      "platform": "qq",
+      "priority": 20,
+      "enabled": true,
+      "ws_port": 9096,
+      "napcat_host": "127.0.0.1",
+      "napcat_port": 23000,
+      "napcat_token": ""
+    }
+  }
+}
