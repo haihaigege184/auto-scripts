@@ -493,8 +493,8 @@ def captcha_geom(ctx, page):
 
 
 def annotate_captcha(png_bytes, geom, ctype):
-    """按 DOM 几何截弹窗区 + 画刻度尺 → 发 QQ 的人工过码图 (png bytes)。
-    刻度数字 = 相对验证码图片(bg)左上角的 css 像素。"""
+    """按 DOM 几何截弹窗区 + 画细刻度尺 → 发 QQ 的人工过码图 (png bytes)。
+    刻度数字 = 相对验证码图片(bg)左上角的 css 像素; 每 5 一小格, 每 10 一条线, 每 20 标数字。"""
     try:
         arr = np.frombuffer(png_bytes, dtype=np.uint8)
         img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
@@ -510,40 +510,60 @@ def annotate_captcha(png_bytes, geom, ctype):
         y1 = min(H, int((wy + wh) * dsf) + 8)
         crop = img[y0:y1, x0:x1].copy()
         ch, cw = crop.shape[:2]
-        band_t = 46
-        band_l = 46 if ctype == "click" else 0
+        band_t = 58
+        band_l = 58 if ctype == "click" else 0
         canvas = np.full((ch + band_t, cw + band_l, 3), 255, np.uint8)
         canvas[band_t:, band_l:] = crop
         ox = bx * dsf - x0 + band_l
         oy = by * dsf - y0 + band_t
         bw_d = bw * dsf
         bh_d = bh * dsf
-        u = 0
-        while u <= int(bw):
+
+        def put(txt, cx, byy, scale=0.42, col=(20, 20, 20), thick=1):
+            twv = cv2.getTextSize(txt, cv2.FONT_HERSHEY_SIMPLEX, scale, thick)[0][0]
+            cv2.putText(canvas, txt, (int(cx - twv / 2), int(byy)),
+                        cv2.FONT_HERSHEY_SIMPLEX, scale, col, thick, cv2.LINE_AA)
+
+        us = list(range(0, int(bw) + 1, 5))
+        if us[-1] != int(bw):
+            us.append(int(bw))
+        for u in us:
             X = int(round(ox + u * dsf))
-            major = (u % 50 == 0)
-            cv2.line(canvas, (X, band_t - (16 if major else 8)), (X, band_t - 1), (40, 40, 40), 1)
-            if major and u < bw - 4:
-                label = str(u)
-                tw = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)[0][0]
-                cv2.putText(canvas, label, (X - tw // 2, band_t - 20),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.55, (20, 20, 20), 1, cv2.LINE_AA)
-                _alpha_line(canvas, (X, int(oy)), (X, int(oy + bh_d)))
-            u += 25
+            if u % 50 == 0:
+                ln = 26
+            elif u % 20 == 0:
+                ln = 17
+            elif u % 10 == 0:
+                ln = 11
+            else:
+                ln = 6
+            cv2.line(canvas, (X, band_t - ln), (X, band_t - 1), (40, 40, 40), 1)
+            if u % 20 == 0:
+                put(str(u), X, band_t - 30)
+        for u in range(0, int(bw) + 1, 10):
+            X = int(round(ox + u * dsf))
+            _alpha_line(canvas, (X, int(oy)), (X, int(oy + bh_d)), alpha=0.5 if u % 50 == 0 else 0.22)
         if ctype == "click":
-            v = 0
-            while v <= int(bh):
+            vs = list(range(0, int(bh) + 1, 5))
+            if vs[-1] != int(bh):
+                vs.append(int(bh))
+            for v in vs:
                 Y = int(round(oy + v * dsf))
-                major = (v % 50 == 0)
-                cv2.line(canvas, (band_l - (16 if major else 8), Y), (band_l - 1, Y), (40, 40, 40), 1)
-                if major and v < bh - 4:
-                    label = str(v)
-                    tw = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)[0][0]
-                    cv2.putText(canvas, label, (band_l - 6 - tw, Y + 6),
-                                cv2.FONT_HERSHEY_SIMPLEX, 0.55, (20, 20, 20), 1, cv2.LINE_AA)
-                    _alpha_line(canvas, (int(ox), Y), (int(ox + bw_d), Y))
-                v += 25
-        out = cv2.resize(canvas, None, fx=1.5, fy=1.5, interpolation=cv2.INTER_CUBIC)
+                if v % 50 == 0:
+                    ln = 26
+                elif v % 20 == 0:
+                    ln = 17
+                elif v % 10 == 0:
+                    ln = 11
+                else:
+                    ln = 6
+                cv2.line(canvas, (band_l - ln, Y), (band_l - 1, Y), (40, 40, 40), 1)
+                if v % 20 == 0 or (v == int(bh) and (bh % 20) >= 14):
+                    put(str(v), band_l - 26, Y + 4)
+            for v in range(0, int(bh) + 1, 10):
+                Y = int(round(oy + v * dsf))
+                _alpha_line(canvas, (int(ox), Y), (int(ox + bw_d), Y), alpha=0.5 if v % 50 == 0 else 0.22)
+        out = cv2.resize(canvas, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
         ok, enc = cv2.imencode(".png", out)
         return enc.tobytes() if ok else png_bytes
     except Exception as e:
@@ -556,13 +576,13 @@ def manual_push(ann_bytes, ctype, idx, total):
     b64 = base64.b64encode(ann_bytes).decode("ascii")
     if ctype == "click":
         hint = ("【点选题 %d/%d】请按题目要求「依次点击」图上的文字/图标。\n"
-                "看图读数: 顶部横轴是 x (0~330), 左侧纵轴是 y (0~235), 单位=图上刻度数字。\n"
+                "看图读数: 顶部横轴是 x (0~330), 左侧纵轴是 y (0~235); 每 5 一小格, 每 10 一条线, 每 20 标数字。\n"
                 "回复依次点击的坐标, 用分号隔开:  x1,y1;x2,y2;x3,y3\n"
                 "示例: 132,88;250,140;80,200" % (idx, total))
     else:
-        hint = ("【滑块题 %d/%d】请拖动滑块完成拼图。\n"
-                "看图读数: 顶部横轴是 x 刻度 (0~330), 找出形状能对上的那个缺口。\n"
-                "回复「正确缺口中心的 x 坐标」一个数字即可, 例: 180" % (idx, total))
+        hint = ("【滑块题 %d/%d】找出形状能对上的缺口。\n"
+                "回「正确缺口中心的 x 坐标」一个数字即可 (横轴 0~330, 每 5 一小格, 每 10 一条线, 每 20 标数字; "
+                "竖线直接对着缺口中心读, 差 1~2 不影响)。" % (idx, total))
     body = {"imageBase64": b64, "task": "1ms", "hint": hint}
     try:
         req = urllib.request.Request(manual_base() + "/webhook/captcha",
@@ -724,12 +744,12 @@ def solve_manual(ctx, page, selftest=False):
         png = page.screenshot(type="png")
         if selftest and t == "slider":
             try:
-                res, _dbg = solve_png(png, geom)
-                if res:
+                res0, _dbg0 = solve_png(png, geom)
+                if res0:
                     pc = geom.get("piece")
                     if pc:
                         pcx = pc[0] + pc[2] / 2.0 - geom["bg"][0]
-                        log("[selftest] 参考答案 x=%.0f (CV dx=%.1f)" % (pcx + res["dx_css"], res["dx_css"]))
+                        log("[selftest] 参考答案 x=%.0f (CV dx=%.1f)" % (pcx + res0["dx_css"], res0["dx_css"]))
             except Exception as e:
                 log("[selftest] CV 参考异常: %s" % e)
         ann = annotate_captcha(png, geom, t)
