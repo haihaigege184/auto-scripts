@@ -285,20 +285,21 @@ def ocr_captcha(bs64, verbose=True):
         return None, {"mode": "ocr_error", "err": str(e)}
 
 
-def solve_captcha(bs64, task="easyfrp", verbose=True):
-    """按 EF_CAPTCHA_MODE 取得验证码值。返回 (value, info)。
+def solve_captcha(bs64, task="easyfrp", verbose=True, mode=None):
+    """取得验证码值。返回 (value, info)。
 
-    模式:
-      auto   —— 先 OCR 猜一个提交, 由服务端判; 服务端说错则下一轮转人工(见 login_with_captcha)
-      ocr    —— 只用 OCR
-      manual —— 直接推 QQ 让人工识别
+    mode 由调用方（login_with_captcha / do_sign）按轮次决定并传入：
+      auto 模式下前 EF_OCR_TRY 轮传 "ocr"，之后传 "manual" —— 之前这里
+      重新读全局 captcha_mode()（恒为 auto），导致 auto 模式的「人工兜底」
+      实际仍在调 OCR（OCR 挂了就静默返回 no_ocr，还被计成人工过码失败）。
+    不传 mode 时退回全局 EF_CAPTCHA_MODE。
     环境变量 EF_CAPTCHA_VALUE 可强制指定(调试用), 优先级最高。
     """
     manual = os.environ.get("EF_CAPTCHA_VALUE", "").strip()
     if manual:
         return manual, {"mode": "forced"}
-    mode = captcha_mode()
-    if mode == "manual":
+    use = (mode or captcha_mode()).lower()
+    if use == "manual":
         return _ask_human(bs64, task)
     return ocr_captcha(bs64, verbose=verbose)
 
@@ -403,7 +404,7 @@ def login_with_captcha(account, password, max_try=None):
         if not key or not bs64:
             time.sleep(1.5)
             continue
-        value, info = solve_captcha(bs64, task="easyfrp_login", verbose=(use_mode == "ocr"))
+        value, info = solve_captcha(bs64, task="easyfrp_login", verbose=(use_mode == "ocr"), mode=use_mode)
         info = info if isinstance(info, dict) else {}
         if info.get("mode") == "forced" or (info.get("text") and best_seen is None):
             best_seen = info.get("text") or best_seen
@@ -539,7 +540,7 @@ def do_sign(token, account, password, score_before=None):
         if not key or not bs64:
             time.sleep(1.5)
             continue
-        value, info = solve_captcha(bs64, task="easyfrp_sign", verbose=(use_mode == "ocr"))
+        value, info = solve_captcha(bs64, task="easyfrp_sign", verbose=(use_mode == "ocr"), mode=use_mode)
         info = info if isinstance(info, dict) else {}
         if info.get("text") and best is None:
             best = info["text"]
