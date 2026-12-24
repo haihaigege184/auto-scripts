@@ -261,6 +261,228 @@ def find_piece(bg):
     return cands[0]
 
 
+def _style_props(style):
+    """解析内联 style: background-image url / background-position / background-size / width / height"""
+    out = {}
+    if not style:
+        return out
+    m = re.search(r"background-image\s*:\s*url\(\s*['\"]?([^'\")]+)", style)
+    if m:
+        out["url"] = m.group(1)
+    for prop in ("background-position", "background-size"):
+        m = re.search(prop + r"\s*:\s*([-\d.]+)px\s+([-\d.]+)px", style)
+        if m:
+            out[prop] = (float(m.group(1)), float(m.group(2)))
+    for prop in ("width", "height"):
+        m = re.search(r"(?<![-\w])" + prop + r"\s*:\s*([\d.]+)px", style)
+        if m:
+            out[prop] = float(m.group(1))
+    return out
+
+
+def captcha_assets(ctx, page):
+    """从验证码 DOM (closed shadow) 取原始素材:
+         verify-bg-img 的 background-image = 干净背景原图 (缺口剪影已烘焙在图里, 带白描边)
+         fg-item 的 background-image = 拼图块 RGBA 精灵图 (alpha = 拼图形状)
+       用 ctx.request.get 下载 (page 内 fetch 有 CORS)。返回 {"bg": ndarray, "sprite": ndarray, "fg_style": {...}, "err": str}"""
+    out = {"bg": None, "sprite": None, "fg_style": {}, "err": ""}
+    try:
+        cdp = ctx.new_cdp_session(page)
+        doc = cdp.send("DOM.getDocument", {"depth": -1, "pierce": True})
+    except Exception as e:
+        out["err"] = "cdp:" + str(e)[:60]
+        return out
+    found = {}
+
+    def walk(n):
+        attrs = n.get("attributes") or []
+        amap = {}
+        for i in range(0, len(attrs) - 1, 2):
+            amap[attrs[i]] = attrs[i + 1]
+        cls = amap.get("class") or ""
+        if "tencent-captcha-dy__" in cls:
+            parts = cls.replace("tencent-captcha-dy__", "").split()
+            if "verify-bg-img" in parts and "bg" not in found:
+                found["bg"] = amap.get("style") or ""
+            if "fg-item" in parts and "fg" not in found:
+                found["fg"] = amap.get("style") or ""
+        for ch in n.get("children") or []:
+            walk(ch)
+        for sr in n.get("shadowRoots") or []:
+            walk(sr)
+
+    try:
+        walk(doc["root"])
+    except Exception:
+        pass
+    try:
+        cdp.detach()
+    except Exception:
+        pass
+    bgs = _style_props(found.get("bg", ""))
+    fgs = _style_props(found.get("fg", ""))
+    out["fg_style"] = fgs
+
+    def dl(url):
+        try:
+            r = ctx.request.get(url, timeout=15000)
+            if not r.ok:
+                out["err"] += " http%s" % r.status
+                return None
+            return cv2.imdecode(np.frombuffer(r.body(), dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+        except Exception as e:
+            out["err"] += " dl:" + str(e)[:50]
+            return None
+
+    if bgs.get("url"):
+        img = dl(bgs["url"])
+        if img is not None and img.ndim == 3:
+            out["bg"] = img[:, :, :3].copy()
+    if fgs.get("url"):
+        sp = dl(fgs["url"])
+        if sp is not None and sp.ndim == 3 and sp.shape[2] == 4:
+            out["sprite"] = sp
+    if out["bg"] is None or out["sprite"] is None:
+        out["err"] = ("missing " + ("" if out["bg"] is not None else "bg ") + ("" if out["sprite"] is not None else "sprite") + " " + out["err"]).strip()
+    return out
+
+
+def _piece_tile(sprite, fg_style, bg_frac):
+    """从 sprite 按 fg-item 的 background-position/size/width 裁出拼图块 tile:
+       返回 {"mask": 紧致 alpha mask, "rgb": 同区域彩色, "off": (mask 在 tile 里的左上偏移), "tile": (tw, th)}"""
+    sh, sw = sprite.shape[:2]
+    bs = fg_style.get("background-size")
+    scale = (bs[0] / float(sw)) if (bs and bs[0] > 0) else bg_frac
+    if not scale or scale <= 0:
+        scale = bg_frac
+    wcss = fg_style.get("width") or 0.0
+    hcss = fg_style.get("height") or 0.0
+    if wcss <= 0 or hcss <= 0:
+        return None
+    pos = fg_style.get("background-position") or (0.0, 0.0)
+    tw = int(round(wcss / scale)); th = int(round(hcss / scale))
+    ox = int(round(-pos[0] / scale)); oy = int(round(-pos[1] / scale))
+    if tw < 30 or th < 30:
+        return None
+    ox = max(0, min(sw - 1, ox)); oy = max(0, min(sh - 1, oy))
+    tw = min(tw, sw - ox); th = min(th, sh - oy)
+    tile = sprite[oy:oy + th, ox:ox + tw]
+    mask = (tile[:, :, 3] > 128).astype(np.uint8)
+    if int(mask.sum()) < 300:
+        return None
+    ys, xs = np.where(mask > 0)
+    y0, y1, x0, x1 = int(ys.min()), int(ys.max()) + 1, int(xs.min()), int(xs.max()) + 1
+    return {"mask": mask[y0:y1, x0:x1].copy(), "rgb": tile[y0:y1, x0:x1, :3].copy(),
+            "off": (x0, y0), "tile": (tw, th)}
+
+
+def solve_from_assets(assets, geom):
+    """DOM 原图解法 (两步, 材料全来自 DOM 原始素材而非整页截图):
+         1) 轮廓定位: 拼图块 alpha 边界环 对 bg 原图边缘图做相关 (matchTemplate TM_CCORR) -> 若干峰值候选 (两个缺口都会出现)
+         2) 内容确认: 拼图块中心区域灰度 与 候选窗口做 TM_CCOEFF_NORMED (对整体明暗线性变化不变; 洞内是压暗的同内容)
+            综合分 = 内容ncc x (环分/最高环分), 最高者为正确缺口; 对齐位置取内容对齐 (±1px)
+       返回 (dx_css, dbg): dx_css = 拼图块需右移的 css px 数 (与人工/旧 CV 同语义)"""
+    dbg = {"src": "asset"}
+    if not assets:
+        dbg["err"] = "no assets"
+        return None, dbg
+    bg_img = assets.get("bg"); sprite = assets.get("sprite")
+    if bg_img is None or sprite is None:
+        dbg["err"] = "assets missing: " + str(assets.get("err"))[:80]
+        return None, dbg
+    if not geom or not geom.get("bg") or not geom.get("piece"):
+        dbg["err"] = "no geom"
+        return None, dbg
+    bgx, bgy, bgw, bgh = geom["bg"]
+    pcx0, pcy0, pcw, pch = geom["piece"]
+    if bgx < 0 or bgy < 0 or bgw < 80 or pcw < 20 or pcx0 < 0 or pcy0 < 0:
+        dbg["err"] = "bad geom"
+        return None, dbg
+    H, W = bg_img.shape[:2]
+    bg_frac = bgw / float(W)  # css per asset px (~0.4911)
+    pt = _piece_tile(sprite, assets.get("fg_style") or {}, bg_frac)
+    if not pt:
+        dbg["err"] = "no piece tile"
+        return None, dbg
+    pm = pt["mask"]; prgb = pt["rgb"]; mox, moy = pt["off"]
+    ph, pw = pm.shape
+    cur_x = (pcx0 - bgx) / bg_frac + mox  # 拼图块 mask 紧致框左上角当前在 bg 素材坐标
+    # --- 1) 轮廓定位 ---
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    ring = (cv2.dilate(pm, k) - cv2.erode(pm, k)).astype(np.float32)
+    g = cv2.cvtColor(bg_img, cv2.COLOR_BGR2GRAY)
+    gb = cv2.GaussianBlur(g, (3, 3), 0)
+    gx = cv2.Sobel(gb, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(gb, cv2.CV_32F, 0, 1, ksize=3)
+    mag = np.sqrt(gx * gx + gy * gy)
+    mag = np.clip(mag / (float(np.percentile(mag, 99)) + 1e-6), 0, 1).astype(np.float32)
+    res = cv2.matchTemplate(mag, ring, cv2.TM_CCORR) / float(ring.sum())
+    v = res.copy()
+    peaks = []
+    for _ in range(8):
+        iy, ix = np.unravel_index(int(np.argmax(v)), v.shape)
+        peaks.append((int(ix), int(iy), float(v[iy, ix])))
+        v[max(0, iy - 28):iy + 29, max(0, ix - 28):ix + 29] = -1
+    top_ring = max(peaks[0][2], 1e-6)
+    # --- 2) 内容确认 ---
+    pg = cv2.cvtColor(prgb, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    by0, by1 = int(ph * 0.18), int(ph * 0.82)
+    bx0, bx1 = int(pw * 0.18), int(pw * 0.82)
+    patch = pg[by0:by1, bx0:bx1].copy()
+    cands = []
+    dbg["cands"] = []
+    for (cx, cy, sc) in peaks:
+        if sc <= 0:
+            break
+        pad = 14
+        wx0 = max(0, cx - pad); wy0 = max(0, cy - pad)
+        wx1 = min(W, cx + pw + pad); wy1 = min(H, cy + ph + pad)
+        win = g[wy0:wy1, wx0:wx1].astype(np.float32)
+        if win.shape[0] < patch.shape[0] + 2 or win.shape[1] < patch.shape[1] + 2:
+            continue
+        r = cv2.matchTemplate(win, patch, cv2.TM_CCOEFF_NORMED)
+        _, mx, _, ml = cv2.minMaxLoc(r)
+        tx = wx0 + ml[0] - bx0; ty = wy0 + ml[1] - by0
+        comb = float(mx) * (sc / top_ring)
+        cands.append((comb, float(mx), sc, tx, ty))
+        dbg["cands"].append({"ring": round(sc, 3), "ncc": round(float(mx), 3), "tl": [tx, ty]})
+    if not cands:
+        dbg["err"] = "no cand"
+        return None, dbg
+    cands.sort(key=lambda t: -t[0])
+    comb, ncc, sc, tx, ty = cands[0]
+    dbg["best"] = {"comb": round(comb, 3), "ncc": round(ncc, 3), "ring": round(sc, 3), "tl": [tx, ty]}
+    if comb < 0.30:
+        dbg["err"] = "low conf"
+        return None, dbg
+    dx_px = tx - cur_x
+    dx_css = round(dx_px * bg_frac, 1)
+    dbg["dx_px"] = round(dx_px, 1)
+    return dx_css, dbg
+
+def save_dbg(png, geom, assets, res, dbg, tag=""):
+    """MS_SAVE_DBG=<dir> 时落盘本次截图/几何/素材/候选打分, 供离线复盘"""
+    dd = os.environ.get("MS_SAVE_DBG", "").strip()
+    if not dd:
+        return
+    try:
+        os.makedirs(dd, exist_ok=True)
+        base = os.path.join(dd, "%s_%d_%d" % (tag or "t", int(time.time()) % 100000, random.randint(0, 999)))
+        with open(base + ".png", "wb") as f:
+            f.write(png)
+        meta = {"geom": geom, "res": res, "dbg": dbg,
+                "fg_style": (assets or {}).get("fg_style"), "assets_err": (assets or {}).get("err")}
+        with open(base + ".json", "w") as f:
+            json.dump(meta, f, ensure_ascii=False)
+        if assets:
+            if assets.get("bg") is not None:
+                cv2.imwrite(base + "_bg.png", assets["bg"])
+            if assets.get("sprite") is not None:
+                cv2.imwrite(base + "_fg.png", assets["sprite"])
+    except Exception as e:
+        log("[dbg] save fail: %s" % str(e)[:80])
+
+
 def solve_from_bg(bg, piece_hint=None):
     """返回 (dx_dev, dbg) —— 正确缺口相对拼图块的水平位移 (device px)"""
     piece = find_piece(bg) or piece_hint
@@ -323,15 +545,21 @@ def find_handle(img, bg_rect):
     if n <= 1:
         return None
     best = max(range(1, n), key=lambda i: st[i][4])
-    if st[best][4] < 25:
+    # 过滤: 把手块是实心蓝块 (高/宽都 >= 8), 排除贴在 bg 底边那一行 1px 高的蓝色背景残留
+    ok = [i for i in range(1, n) if st[i][4] >= 40 and st[i][3] >= 8 and st[i][2] >= 8 and st[i][1] >= 2]
+    if not ok:
+        return None
+    best = max(ok, key=lambda i: st[i][4])
+    if st[best][4] < 60:
         return None
     ccx, ccy = ce[best]
     return (float(x + ccx), float(y0 + ccy))
 
 
-def solve_png(png_bytes, geom=None):
+def solve_png(png_bytes, geom=None, assets=None):
     """整页 png bytes -> dict(dx_css, handle_cx, handle_cy, target_x) 或 (None, dbg)
-    geom: captcha_geom() 的结果 (可选); 给了就用 DOM 盒子, 拼图块找不到时用 fg-item 兜底"""
+    geom: captcha_geom() 的结果 (可选); 给了就用 DOM 盒子, 拼图块找不到时用 fg-item 兜底
+    assets: captcha_assets() 的结果 (可选); 有则优先走 DOM 原图形状匹配 (准确), 失败再退旧 CV"""
     arr = np.frombuffer(png_bytes, dtype=np.uint8)
     img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
     if img is None:
@@ -343,32 +571,48 @@ def solve_png(png_bytes, geom=None):
         g = geom["bg"]
         bg_rect = (int(round(g[0] * dsf)), int(round(g[1] * dsf)),
                    int(round(g[2] * dsf)), int(round(g[3] * dsf)))
-    else:
+        if bg_rect[0] < 0 or bg_rect[1] < 0 or bg_rect[0] + bg_rect[2] > W or bg_rect[1] + bg_rect[3] > H:
+            bg_rect = None  # 验证码已关闭/动画中, DOM 盒子异常 -> 退回截图定位
+    if not bg_rect:
         bg_rect = locate_bg_any(img)
     if not bg_rect:
         return None, {"err": "bg not found"}
     x, y, w, h = bg_rect
-    piece_hint = None
-    if geom and geom.get("piece"):
-        p = geom["piece"]
-        piece_hint = (int(round(p[0] * dsf)) - x, int(round(p[1] * dsf)) - y,
-                      int(round(p[2] * dsf)), int(round(p[3] * dsf)))
-    bg = img[y:y + h, x:x + w]
-    dx_dev, dbg = solve_from_bg(bg, piece_hint)
-    if dx_dev is None:
-        return None, dbg
-    hc = find_handle(img, bg_rect)
-    if not hc and geom and geom.get("handle"):
+    dx_css = None
+    dbg = {}
+    if assets is not None:
+        dxa, dba = solve_from_assets(assets, geom)
+        dbg = dba
+        if dxa is not None:
+            dx_css = dxa
+    if dx_css is None:
+        piece_hint = None
+        if geom and geom.get("piece"):
+            p = geom["piece"]
+            piece_hint = (int(round(p[0] * dsf)) - x, int(round(p[1] * dsf)) - y,
+                          int(round(p[2] * dsf)), int(round(p[3] * dsf)))
+        bg = img[y:y + h, x:x + w]
+        dx_dev, dbg = solve_from_bg(bg, piece_hint)
+        if dx_dev is None:
+            return None, dbg
+        dx_css = round(dx_dev / dsf, 1)
+    # 把手中心: 优先 DOM box (准), 没了再从截图找蓝色箭头连通块
+    hc = None
+    if geom and geom.get("handle"):
         hd = geom["handle"]
-        hc = ((hd[0] + hd[2] / 2.0) * dsf, (hd[1] + hd[3] / 2.0) * dsf)
+        if hd[0] >= 0 and hd[1] >= 0 and hd[2] >= 20 and hd[3] >= 15:
+            hc = ((hd[0] + hd[2] / 2.0) * dsf, (hd[1] + hd[3] / 2.0) * dsf)
+    if not hc:
+        hc = find_handle(img, bg_rect)
     if not hc:
         return None, {"err": "no handle", "bg": bg_rect}
     return {
-        "dx_css": round(dx_dev / dsf, 1),
+        "dx_css": dx_css,
         "handle_cx": round(hc[0] / dsf, 1),
         "handle_cy": round(hc[1] / dsf, 1),
-        "target_x": round(hc[0] / dsf + dx_dev / dsf, 1),
+        "target_x": round(hc[0] / dsf + dx_css, 1),
         "bg_rect": [int(v) for v in bg_rect],
+        "src": dbg.get("src", "cv"),
     }, dbg
 
 
@@ -921,18 +1165,26 @@ def solve_current_captcha(ctx, page, max_tries=8, tag="ck"):
             continue
         png = page.screenshot(type="png")
         geom = captcha_geom(ctx, page)
-        res, dbg = solve_png(png, geom)
+        assets = captcha_assets(ctx, page)
+        res, dbg = solve_png(png, geom, assets)
+        save_dbg(png, geom, assets, res, dbg, "ck")
         if not res:
             log("[求解] 失败: %s" % json.dumps(dbg, ensure_ascii=False)[:300])
             page.wait_for_timeout(1200)
             continue
-        log("[求解] %s" % json.dumps(res, ensure_ascii=False))
+        log("[求解] %s | %s" % (json.dumps(res, ensure_ascii=False), json.dumps(dbg, ensure_ascii=False)[:300]))
         human_drag(page, res["handle_cx"], res["handle_cy"], res["target_x"], res["handle_cy"],
                    ms=random.randint(900, 1300))
-        page.wait_for_timeout(2600)
-        st = page.evaluate(JS_STATUS)
-        j = st.get("json") or {}
-        d = j.get("data") or {}
+        # 回调可能慢 (run11 实测 2.6s 还没回, 多等一会轮询, 最多 6s)
+        j = {}
+        d = {}
+        for _ in range(12):
+            page.wait_for_timeout(500)
+            st = page.evaluate(JS_STATUS)
+            j = st.get("json") or {}
+            d = j.get("data") or {}
+            if d.get("today_checked"):
+                break
         if d.get("today_checked"):
             info["attempt"] = attempt + 1
             info["last"] = res
@@ -1018,16 +1270,22 @@ def main():
                         continue
                     png = page.screenshot(type="png")
                     geom = captcha_geom(ctx, page)
-                    res, dbg = solve_png(png, geom)
+                    assets = captcha_assets(ctx, page)
+                    res, dbg = solve_png(png, geom, assets)
+                    save_dbg(png, geom, assets, res, dbg, "st")
                     if not res:
                         log("[selftest] 求解失败: %s" % json.dumps(dbg, ensure_ascii=False)[:200])
                         page.reload(wait_until="domcontentloaded", timeout=40000); page.wait_for_timeout(3000)
                         page.evaluate(JS_PREPARE_CAPTCHA)
                         continue
-                    log("[selftest] %s" % json.dumps(res, ensure_ascii=False))
+                    log("[selftest] %s | %s" % (json.dumps(res, ensure_ascii=False), json.dumps(dbg, ensure_ascii=False)[:300]))
                     human_drag(page, res["handle_cx"], res["handle_cy"], res["target_x"], res["handle_cy"], ms=random.randint(900, 1300))
-                    page.wait_for_timeout(2600)
-                    capres = page.evaluate("() => window.__CAPRES || null")
+                    capres = None
+                    for _ in range(12):
+                        page.wait_for_timeout(500)
+                        capres = page.evaluate("() => window.__CAPRES || null")
+                        if capres and capres.get("ticket"):
+                            break
                     log("[selftest] 验证码回调: %s" % json.dumps(capres, ensure_ascii=False)[:300])
                     if capres and capres.get("ticket"):
                         log("[selftest] ✅ 拿到 ticket, 求解器 OK")
