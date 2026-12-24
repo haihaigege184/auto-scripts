@@ -33,13 +33,16 @@
 """
 
 import os
+import re
 import sys
 import json
 import time
+import base64
 import random
 import datetime
 import subprocess
 import urllib.request
+import urllib.parse
 
 import numpy as np
 import cv2
@@ -209,6 +212,35 @@ def locate_bg(img):
     return None
 
 
+def locate_bg_robust(img):
+    """用高饱和彩色连通域定位验证码背景图 (2026-12 实测比投影法稳: 弹窗被暗色遮罩盖住时投影法会把
+    整片灰页当成候选)。找不到返回 None。"""
+    try:
+        hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+        S = hsv[:, :, 1].astype(int)
+        V = hsv[:, :, 2].astype(int)
+        m = ((S > 55) & (V > 70)).astype(np.uint8) * 255
+        m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8))
+        n, lab, st, ce = cv2.connectedComponentsWithStats(m, 8)
+        best = None
+        for i in range(1, n):
+            x, y, w, h, a = [int(v) for v in st[i]]
+            if not (330 <= w <= 620 and 150 <= h <= 430):
+                continue
+            if not (1.3 <= w / float(max(1, h)) <= 2.4):
+                continue
+            if best is None or a > best[4]:
+                best = (x, y, w, h, a)
+        return None if best is None else (best[0], best[1], best[2], best[3])
+    except Exception:
+        return None
+
+
+def locate_bg_any(img):
+    """先鲁棒法, 再退回旧投影法"""
+    return locate_bg_robust(img) or locate_bg(img)
+
+
 def find_piece(bg):
     """左侧拼图块(白色描边) bbox (相对 bg 的 dev px)"""
     hsv = cv2.cvtColor(bg, cv2.COLOR_BGR2HSV)
@@ -229,9 +261,9 @@ def find_piece(bg):
     return cands[0]
 
 
-def solve_from_bg(bg):
+def solve_from_bg(bg, piece_hint=None):
     """返回 (dx_dev, dbg) —— 正确缺口相对拼图块的水平位移 (device px)"""
-    piece = find_piece(bg)
+    piece = find_piece(bg) or piece_hint
     if not piece:
         return None, {"err": "no piece"}
     x0, y0, w0, h0 = piece
@@ -297,25 +329,40 @@ def find_handle(img, bg_rect):
     return (float(x + ccx), float(y0 + ccy))
 
 
-def solve_png(png_bytes):
-    """整页 png bytes -> dict(dx_css, handle_cx, handle_cy, target_x) 或 (None, dbg)"""
+def solve_png(png_bytes, geom=None):
+    """整页 png bytes -> dict(dx_css, handle_cx, handle_cy, target_x) 或 (None, dbg)
+    geom: captcha_geom() 的结果 (可选); 给了就用 DOM 盒子, 拼图块找不到时用 fg-item 兜底"""
     arr = np.frombuffer(png_bytes, dtype=np.uint8)
     img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
     if img is None:
         return None, {"err": "bad png"}
     H, W = img.shape[:2]
-    bg_rect = locate_bg(img)
+    dsf = H / 900.0
+    bg_rect = None
+    if geom and geom.get("bg"):
+        g = geom["bg"]
+        bg_rect = (int(round(g[0] * dsf)), int(round(g[1] * dsf)),
+                   int(round(g[2] * dsf)), int(round(g[3] * dsf)))
+    else:
+        bg_rect = locate_bg_any(img)
     if not bg_rect:
         return None, {"err": "bg not found"}
     x, y, w, h = bg_rect
+    piece_hint = None
+    if geom and geom.get("piece"):
+        p = geom["piece"]
+        piece_hint = (int(round(p[0] * dsf)) - x, int(round(p[1] * dsf)) - y,
+                      int(round(p[2] * dsf)), int(round(p[3] * dsf)))
     bg = img[y:y + h, x:x + w]
-    dx_dev, dbg = solve_from_bg(bg)
+    dx_dev, dbg = solve_from_bg(bg, piece_hint)
     if dx_dev is None:
         return None, dbg
     hc = find_handle(img, bg_rect)
+    if not hc and geom and geom.get("handle"):
+        hd = geom["handle"]
+        hc = ((hd[0] + hd[2] / 2.0) * dsf, (hd[1] + hd[3] / 2.0) * dsf)
     if not hc:
         return None, {"err": "no handle", "bg": bg_rect}
-    dsf = H / 900.0
     return {
         "dx_css": round(dx_dev / dsf, 1),
         "handle_cx": round(hc[0] / dsf, 1),
@@ -323,6 +370,407 @@ def solve_png(png_bytes):
         "target_x": round(hc[0] / dsf + dx_dev / dsf, 1),
         "bg_rect": [int(v) for v in bg_rect],
     }, dbg
+
+
+# ----------------------------------------------------------------------------
+# 人工过码 (QQ 内完成): 通过 SEA2 onems 插件 (13005) 发图给管理员私聊 → 等回复 → 执行
+#   协议 (与 easyfrp 插件同构):
+#     POST {base}/webhook/captcha  {imageBase64, task, hint} -> {ok, challengeId}
+#     GET  {base}/webhook/captcha/result?id=<id>             -> {status: pending|answered, answer}
+#   几何: 用 CDP 读 closed shadow DOM 节点盒子 (css px; 截图 = css * 1.5), 稳定不依赖 CV 定位。
+#   答案约定 (图上刻度的数字 = 相对验证码图片左上角的 css 像素):
+#     滑块题: 一个数字 = 正确缺口中心的 x (0~330)
+#     点选题: x1,y1;x2,y2;... 依次点击的坐标 (x 0~330, y 0~235)
+# ----------------------------------------------------------------------------
+def manual_enabled():
+    v = os.environ.get("MS_MANUAL", "1").strip().lower()
+    return v not in ("0", "false", "off", "no")
+
+
+def manual_base():
+    return (os.environ.get("MS_MANUAL_WEBHOOK", "").strip() or "http://172.17.0.1:13005").rstrip("/")
+
+
+def manual_wait_sec():
+    try:
+        return max(30, int(os.environ.get("MS_MANUAL_WAIT", "540") or 540))
+    except Exception:
+        return 540
+
+
+def manual_rounds():
+    try:
+        return max(1, int(os.environ.get("MS_MANUAL_ROUNDS", "3") or 3))
+    except Exception:
+        return 3
+
+
+def _alpha_line(dst, p1, p2, color=(255, 255, 255), alpha=0.55):
+    ov = dst.copy()
+    cv2.line(ov, p1, p2, color, 1)
+    cv2.addWeighted(ov, alpha, dst, 1 - alpha, 0, dst)
+
+
+def captcha_geom(ctx, page):
+    """CDP 读 closed shadow DOM 节点盒子 (css px)。返回 dict:
+       {type: slider|click|none, wrap, bg, piece, handle, confirm}  (每个 box = [x, y, w, h])
+    """
+    out = {"type": "none"}
+    try:
+        cdp = ctx.new_cdp_session(page)
+        doc = cdp.send("DOM.getDocument", {"depth": -1, "pierce": True})
+    except Exception as e:
+        out["err"] = str(e)[:80]
+        return out
+    nodes = []
+
+    def walk(n):
+        attrs = n.get("attributes") or []
+        amap = {}
+        for i in range(0, len(attrs) - 1, 2):
+            amap[attrs[i]] = attrs[i + 1]
+        cls = amap.get("class") or ""
+        if "tencent-captcha-dy__" in cls:
+            nodes.append((n.get("nodeId"), cls))
+        for ch in n.get("children") or []:
+            walk(ch)
+        for sr in n.get("shadowRoots") or []:
+            walk(sr)
+
+    try:
+        walk(doc["root"])
+    except Exception:
+        pass
+
+    def find(key):
+        for nid, cls in nodes:
+            parts = cls.replace("tencent-captcha-dy__", "").split()
+            if key in parts:
+                return nid
+        return None
+
+    errs = []
+
+    def box(nid, key=""):
+        if nid is None:
+            return None
+        try:
+            bm = cdp.send("DOM.getBoxModel", {"nodeId": nid})
+            q = bm["model"]["content"]
+            xs = [q[0], q[2], q[4], q[6]]
+            ys = [q[1], q[3], q[5], q[7]]
+            w = max(xs) - min(xs)
+            h = max(ys) - min(ys)
+            if w < 2 or h < 2:
+                errs.append("%s:tiny %.1fx%.1f" % (key, w, h))
+                return None
+            return [min(xs), min(ys), w, h]
+        except Exception as e:
+            errs.append("%s:%s" % (key, str(e)[:40]))
+            return None
+
+    click_wrap = box(find("click-type-wrap"))
+    slider_wrap = box(find("slider-type-wrap"))
+    if click_wrap:
+        out["type"] = "click"
+        out["wrap"] = click_wrap
+        out["bg"] = box(find("image-area"))
+        out["confirm"] = box(find("verify-confirm-btn"))
+    elif slider_wrap:
+        out["type"] = "slider"
+        out["wrap"] = slider_wrap
+        out["bg"] = box(find("image-area"))
+        out["piece"] = box(find("fg-item"))
+        out["handle"] = box(find("slider-block"))
+    out["n_nodes"] = len(nodes)
+    out["errs"] = errs[:5]
+    out["wraps"] = [c.replace("tencent-captcha-dy__", "")[:40] for _, c in nodes if ("wrap" in c or "image-area" in c)][:6]
+    try:
+        cdp.detach()
+    except Exception:
+        pass
+    return out
+
+
+def annotate_captcha(png_bytes, geom, ctype):
+    """按 DOM 几何截弹窗区 + 画刻度尺 → 发 QQ 的人工过码图 (png bytes)。
+    刻度数字 = 相对验证码图片(bg)左上角的 css 像素。"""
+    try:
+        arr = np.frombuffer(png_bytes, dtype=np.uint8)
+        img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        if img is None:
+            return png_bytes
+        H, W = img.shape[:2]
+        dsf = H / 900.0
+        wx, wy, ww, wh = geom["wrap"]
+        bx, by, bw, bh = geom["bg"]
+        x0 = max(0, int(wx * dsf) - 8)
+        y0 = max(0, int(wy * dsf) - 8)
+        x1 = min(W, int((wx + ww) * dsf) + 8)
+        y1 = min(H, int((wy + wh) * dsf) + 8)
+        crop = img[y0:y1, x0:x1].copy()
+        ch, cw = crop.shape[:2]
+        band_t = 46
+        band_l = 46 if ctype == "click" else 0
+        canvas = np.full((ch + band_t, cw + band_l, 3), 255, np.uint8)
+        canvas[band_t:, band_l:] = crop
+        ox = bx * dsf - x0 + band_l
+        oy = by * dsf - y0 + band_t
+        bw_d = bw * dsf
+        bh_d = bh * dsf
+        u = 0
+        while u <= int(bw):
+            X = int(round(ox + u * dsf))
+            major = (u % 50 == 0)
+            cv2.line(canvas, (X, band_t - (16 if major else 8)), (X, band_t - 1), (40, 40, 40), 1)
+            if major and u < bw - 4:
+                label = str(u)
+                tw = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)[0][0]
+                cv2.putText(canvas, label, (X - tw // 2, band_t - 20),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.55, (20, 20, 20), 1, cv2.LINE_AA)
+                _alpha_line(canvas, (X, int(oy)), (X, int(oy + bh_d)))
+            u += 25
+        if ctype == "click":
+            v = 0
+            while v <= int(bh):
+                Y = int(round(oy + v * dsf))
+                major = (v % 50 == 0)
+                cv2.line(canvas, (band_l - (16 if major else 8), Y), (band_l - 1, Y), (40, 40, 40), 1)
+                if major and v < bh - 4:
+                    label = str(v)
+                    tw = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)[0][0]
+                    cv2.putText(canvas, label, (band_l - 6 - tw, Y + 6),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.55, (20, 20, 20), 1, cv2.LINE_AA)
+                    _alpha_line(canvas, (int(ox), Y), (int(ox + bw_d), Y))
+                v += 25
+        out = cv2.resize(canvas, None, fx=1.5, fy=1.5, interpolation=cv2.INTER_CUBIC)
+        ok, enc = cv2.imencode(".png", out)
+        return enc.tobytes() if ok else png_bytes
+    except Exception as e:
+        log("[人工] 标注图生成失败 (用原图): %s" % e)
+        return png_bytes
+
+
+def manual_push(ann_bytes, ctype, idx, total):
+    """推一张验证码图 + 说明到 QQ。返回 challengeId 或 None。"""
+    b64 = base64.b64encode(ann_bytes).decode("ascii")
+    if ctype == "click":
+        hint = ("【点选题 %d/%d】请按题目要求「依次点击」图上的文字/图标。\n"
+                "看图读数: 顶部横轴是 x (0~330), 左侧纵轴是 y (0~235), 单位=图上刻度数字。\n"
+                "回复依次点击的坐标, 用分号隔开:  x1,y1;x2,y2;x3,y3\n"
+                "示例: 132,88;250,140;80,200" % (idx, total))
+    else:
+        hint = ("【滑块题 %d/%d】请拖动滑块完成拼图。\n"
+                "看图读数: 顶部横轴是 x 刻度 (0~330), 找出形状能对上的那个缺口。\n"
+                "回复「正确缺口中心的 x 坐标」一个数字即可, 例: 180" % (idx, total))
+    body = {"imageBase64": b64, "task": "1ms", "hint": hint}
+    try:
+        req = urllib.request.Request(manual_base() + "/webhook/captcha",
+                                     data=json.dumps(body).encode("utf-8"),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=40) as r:
+            resp = json.loads(r.read().decode())
+    except Exception as e:
+        log("[人工] 推图到 QQ 失败: %s" % e)
+        return None
+    if not resp.get("ok"):
+        log("[人工] 推图到 QQ 失败: %s" % resp)
+        return None
+    return resp.get("challengeId")
+
+
+def manual_poll(cid, wait_sec):
+    """轮询等管理员 QQ 私聊回复。返回 answer str 或 None(超时)。"""
+    deadline = time.time() + wait_sec
+    t0 = time.time()
+    last_log = 0
+    while time.time() < deadline:
+        time.sleep(3)
+        try:
+            url = manual_base() + "/webhook/captcha/result?id=" + urllib.parse.quote(str(cid))
+            with urllib.request.urlopen(url, timeout=10) as r:
+                st = json.loads(r.read().decode())
+        except Exception:
+            continue
+        if st.get("status") == "answered" and st.get("answer"):
+            return str(st["answer"])
+        waited = int(time.time() - t0)
+        if waited - last_log >= 60:
+            last_log = waited
+            log("[人工] 等待 QQ 回复... 已等 %ds / %ds" % (waited, wait_sec))
+    return None
+
+
+def manual_apply(page, ctype, ans, geom):
+    """按 QQ 回复的答案在页面上执行拖动 / 点击 (坐标为相对 bg 左上角的 css px)。"""
+    bx, by, bw, bh = geom["bg"]
+    if ctype == "slider":
+        nums = re.findall(r"-?\d+", ans)
+        if not nums:
+            log("[人工] 滑块答案解析失败: %r" % ans)
+            return False
+        u = float(nums[0])
+        if u < 0 or u > bw + 20:
+            log("[人工] 滑块答案 x=%s 超出范围 0~%s, 忽略" % (u, int(bw)))
+            return False
+        piece = geom.get("piece")
+        if piece:
+            pcx = piece[0] + piece[2] / 2.0 - bx
+        else:
+            pcx = 54.0  # 兜底: 常见初始位置
+        dx = u - pcx
+        hd = geom.get("handle")
+        if hd:
+            hcx = hd[0] + hd[2] / 2.0
+            hcy = hd[1] + hd[3] / 2.0
+        else:
+            hcx, hcy = bx + pcx, by + bh + 34
+        max_dx = (bx + bw) - pcx
+        dx = max(0.0, min(dx, max_dx))
+        log("[人工] 滑块: 拼图块中心=%.1f 回复x=%.0f -> dx=%.1f css (handle %.1f,%.1f)"
+            % (pcx, u, dx, hcx, hcy))
+        human_drag(page, hcx, hcy, hcx + dx, hcy, ms=random.randint(1000, 1400))
+        return True
+    if ctype == "click":
+        pairs = re.findall(r"(\d+)\s*[,，、\s]\s*(\d+)", ans)
+        if not pairs:
+            nums = re.findall(r"\d+", ans)
+            if len(nums) >= 2 and len(nums) % 2 == 0:
+                pairs = [(nums[i], nums[i + 1]) for i in range(0, len(nums), 2)]
+        if not pairs:
+            log("[人工] 点选答案解析失败: %r" % ans)
+            return False
+        pts = []
+        for (u, v) in pairs[:5]:
+            uu = float(u)
+            vv = float(v)
+            if uu > bw + 20 or vv > bh + 20:
+                continue
+            pts.append((round(bx + uu, 1), round(by + vv, 1)))
+        if not pts:
+            log("[人工] 点选坐标全部越界: %r" % ans)
+            return False
+        log("[人工] 点选: %s -> 页面坐标 %s" % (ans, pts))
+        for (px, py) in pts:
+            page.mouse.move(px, py)
+            time.sleep(random.uniform(0.08, 0.2))
+            page.mouse.click(px, py)
+            page.wait_for_timeout(random.randint(350, 650))
+        cf = geom.get("confirm")
+        if cf:
+            page.wait_for_timeout(500)
+            cx = cf[0] + cf[2] / 2.0
+            cy = cf[1] + cf[3] / 2.0
+            page.mouse.click(cx, cy)
+            log("[人工] 已点「确定」 (%.0f,%.0f)" % (cx, cy))
+        return True
+    log("[人工] 未知题型: %s" % ctype)
+    return False
+
+
+def solve_manual(ctx, page, selftest=False):
+    """人工兜底: 验证码图推 QQ → 等私聊回复 → 执行 → 校验。
+    selftest=True 时以 window.__CAPRES.ticket 为成功标志(不真签)。
+    返回 (ok, info)"""
+    info = {}
+    rounds = manual_rounds() if not selftest else 12
+    wait_sec = manual_wait_sec()
+    for rnd in range(1, rounds + 1):
+        info["round"] = rnd
+        # 1) 确认弹窗在(不在就点「立即签到」/ 刷新重开)
+        t = captcha_type(ctx, page)
+        if selftest and t == "click" and not os.environ.get("MS_TEST_CLICK"):
+            # selftest 没法自动给点选坐标: 重开换滑块题
+            log("[人工-selftest] 抽到点选题, 重开换题")
+            try:
+                page.reload(wait_until="domcontentloaded", timeout=40000)
+                page.wait_for_timeout(3000)
+                page.evaluate(JS_PREPARE_CAPTCHA)
+                page.wait_for_timeout(1800)
+            except Exception as e:
+                log("[人工-selftest] 重开异常: %s" % str(e)[:120])
+            continue
+        if t not in ("slider", "click"):
+            try:
+                btn = page.get_by_text("立即签到", exact=False)
+                if btn.count():
+                    btn.first.click(timeout=6000)
+                    page.wait_for_timeout(2200)
+            except Exception:
+                pass
+            t = captcha_type(ctx, page)
+        if t not in ("slider", "click"):
+            try:
+                log("[人工] 第%d轮 未找到弹窗(type=%s), 刷新页面重开" % (rnd, t))
+                page.reload(wait_until="domcontentloaded", timeout=40000)
+                page.wait_for_timeout(3000)
+                btn = page.get_by_text("立即签到", exact=False)
+                if btn.count():
+                    btn.first.click(timeout=8000)
+                page.wait_for_timeout(2400)
+            except Exception as e:
+                log("[人工] 重开验证码异常: %s" % str(e)[:120])
+            t = captcha_type(ctx, page)
+        if t not in ("slider", "click"):
+            log("[人工] 第%d轮 仍无验证码弹窗(type=%s), 跳过" % (rnd, t))
+            continue
+        geom = captcha_geom(ctx, page)
+        if geom.get("type") not in ("slider", "click") or not geom.get("bg") or not geom.get("wrap"):
+            log("[人工] 第%d轮 读不到验证码几何: %s" % (rnd, json.dumps(geom, ensure_ascii=False)[:200]))
+            page.wait_for_timeout(1000)
+            continue
+        t = geom["type"]
+        # 2) 截图 + 标注刻度
+        png = page.screenshot(type="png")
+        if selftest and t == "slider":
+            try:
+                res, _dbg = solve_png(png, geom)
+                if res:
+                    pc = geom.get("piece")
+                    if pc:
+                        pcx = pc[0] + pc[2] / 2.0 - geom["bg"][0]
+                        log("[selftest] 参考答案 x=%.0f (CV dx=%.1f)" % (pcx + res["dx_css"], res["dx_css"]))
+            except Exception as e:
+                log("[selftest] CV 参考异常: %s" % e)
+        ann = annotate_captcha(png, geom, t)
+        try:
+            with open("/ql/data/1ms_manual_last.png", "wb") as _f:
+                _f.write(png)
+            with open("/ql/data/1ms_manual_last_ann.png", "wb") as _f:
+                _f.write(ann)
+        except Exception:
+            pass
+        # 3) 推 QQ 等回复
+        cid = manual_push(ann, t, rnd, rounds)
+        if not cid:
+            continue
+        info["challenge"] = cid
+        log("[人工] 第%d轮 题型=%s 已推 QQ (challenge=%s), 等管理员回复..." % (rnd, t, cid))
+        ans = manual_poll(cid, wait_sec)
+        if ans is None:
+            log("[人工] 等 QQ 回复超时 (%ds), 放弃本轮" % wait_sec)
+            break
+        log("[人工] 收到 QQ 回复: %s" % ans)
+        if not manual_apply(page, t, ans, geom):
+            continue
+        page.wait_for_timeout(3000)
+        if selftest:
+            capres = page.evaluate("() => window.__CAPRES || null")
+            if capres and capres.get("ticket"):
+                info["type"] = t
+                info["answer"] = ans
+                return True, info
+            log("[人工] 未通过, 回调=%s" % json.dumps(capres or {}, ensure_ascii=False)[:160])
+        else:
+            st = page.evaluate(JS_STATUS)
+            d = (st.get("json") or {}).get("data") or {}
+            if d.get("today_checked"):
+                info["type"] = t
+                info["answer"] = ans
+                return True, info
+            log("[人工] 未通过, 继续 (status=%s)" % json.dumps(st.get("json"), ensure_ascii=False)[:160])
+        page.wait_for_timeout(1400)
+    return False, info
 
 
 # ----------------------------------------------------------------------------
@@ -452,7 +900,8 @@ def solve_current_captcha(ctx, page, max_tries=8, tag="ck"):
             page.wait_for_timeout(1000)
             continue
         png = page.screenshot(type="png")
-        res, dbg = solve_png(png)
+        geom = captcha_geom(ctx, page)
+        res, dbg = solve_png(png, geom)
         if not res:
             log("[求解] 失败: %s" % json.dumps(dbg, ensure_ascii=False)[:300])
             page.wait_for_timeout(1200)
@@ -469,17 +918,28 @@ def solve_current_captcha(ctx, page, max_tries=8, tag="ck"):
             info["last"] = res
             return True, info
         log("[验证码] 未通过, 继续 (status=%s)" % json.dumps(j, ensure_ascii=False)[:160])
+        # 失败后重开验证码, 换一道新题 (否则会重复同一题)
+        try:
+            page.reload(wait_until="domcontentloaded", timeout=40000)
+            page.wait_for_timeout(3000)
+            btn = page.get_by_text("立即签到", exact=False)
+            if btn.count():
+                btn.first.click(timeout=8000)
+        except Exception:
+            pass
     return False, info
 
 
 def main():
     load_env_file()
     selftest = "--selftest" in sys.argv
+    selftest_manual = selftest and ("--manual" in sys.argv)
+    auto_tries = int(os.environ.get("MS_AUTO_TRIES", "4") or 4)
     if "--token" in sys.argv:
         tok = sys.argv[sys.argv.index("--token") + 1].strip()
         save_token(tok)
         return
-    log("=== 1ms 签到 v2 开始%s ===" % (" (selftest)" if selftest else ""))
+    log("=== 1ms 签到 v2 开始%s ===" % (" (selftest-manual)" if selftest_manual else (" (selftest)" if selftest else "")))
     ensure_xvfb()
     from playwright.sync_api import sync_playwright
 
@@ -514,6 +974,12 @@ def main():
                 # 只测验证码: 自建实例 -> 求解 -> 看回调是否拿到 ticket
                 r = page.evaluate(JS_PREPARE_CAPTCHA)
                 log("[selftest] 拉起验证码: %s" % json.dumps(r, ensure_ascii=False)[:160])
+                if selftest_manual:
+                    page.wait_for_timeout(1800)
+                    okm, infom = solve_manual(ctx, page, selftest=True)
+                    log("[selftest] 人工过码结果: ok=%s %s" % (okm, json.dumps(infom, ensure_ascii=False)[:200]))
+                    log("[selftest] %s" % ("✅ 人工过码 OK (拿到 ticket)" if okm else "❌ 人工过码未拿到 ticket"))
+                    return
                 for attempt in range(10):
                     page.wait_for_timeout(1600)
                     t = captcha_type(ctx, page)
@@ -531,7 +997,8 @@ def main():
                     if t != "slider":
                         continue
                     png = page.screenshot(type="png")
-                    res, dbg = solve_png(png)
+                    geom = captcha_geom(ctx, page)
+                    res, dbg = solve_png(png, geom)
                     if not res:
                         log("[selftest] 求解失败: %s" % json.dumps(dbg, ensure_ascii=False)[:200])
                         page.reload(wait_until="domcontentloaded", timeout=40000); page.wait_for_timeout(3000)
@@ -564,7 +1031,14 @@ def main():
                 push("毫秒镜像签到", "⚠️ 未找到「立即签到」按钮, 请人工确认 1ms 页面", level="warn")
                 return
             btn.first.click(timeout=8000)
-            ok, info = solve_current_captcha(ctx, page)
+            ok, info = solve_current_captcha(ctx, page, max_tries=auto_tries)
+            info_s = json.dumps(info, ensure_ascii=False)[:200]
+            if not ok and manual_enabled():
+                log("[签到] 自动过码 %d 次未成功 (%s), 转入人工兜底 (QQ)" % (auto_tries, info_s))
+                ok, minfo = solve_manual(ctx, page)
+                info["manual"] = minfo
+                if not ok:
+                    log("[签到] 人工过码未成功: %s" % json.dumps(minfo, ensure_ascii=False)[:200])
             st2 = page.evaluate(JS_STATUS)
             d2 = (st2.get("json") or {}).get("data") or {}
             # token 若被刷新则写回
@@ -583,8 +1057,13 @@ def main():
                 log(msg.replace("\n", " | "))
                 push("毫秒镜像签到", msg, level="ok")
             else:
-                log("⚠️ 签到未成功 (验证码 %d 次未过)" % 8)
-                push("毫秒镜像签到", "⚠️ %s 签到失败: 验证码未通过 (已试 8 次), 请手动签到" % today, level="warn")
+                man = info.get("manual") or {}
+                tail = ""
+                if man:
+                    tail = " + 人工过码 %d 轮" % int(man.get("round") or 0)
+                log("⚠️ 签到未成功 (自动 %d 次%s 未过)" % (auto_tries, tail))
+                push("毫秒镜像签到", "⚠️ %s 签到失败: 自动过码 %d 次%s 均未通过, 请手动签到"
+                     % (today, auto_tries, tail), level="warn")
         finally:
             try:
                 ctx.close()
